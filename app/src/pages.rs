@@ -32,6 +32,7 @@ pub mod id {
     pub const RESET: u32 = 90;
     pub const SETUP: u32 = 91;
     pub const CANCEL_DOWNLOAD: u32 = 92;
+    pub const WEBSITE: u32 = 93;
     pub const NEXT: u32 = 95;
     pub const BACK: u32 = 96;
     pub const TRY: u32 = 97;
@@ -616,6 +617,12 @@ fn about(p: &mut Page) {
     p.label_row(
         "Network",
         "Used only to download a speech model, when you ask for one.",
+    );
+    p.action(
+        id::WEBSITE,
+        "Website",
+        "Help, source code and new versions.",
+        "Open",
     );
 }
 
