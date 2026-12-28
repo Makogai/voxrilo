@@ -8,6 +8,7 @@ pub mod hotkey;
 mod insert;
 mod install;
 mod menu;
+mod motion;
 mod overlay;
 pub mod panel;
 mod shell;

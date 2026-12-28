@@ -42,6 +42,8 @@ use voxrilo_core::{
     text::{self, TextOptions},
 };
 
+const WEBSITE: &str = "https://makogai.github.io/voxrilo/";
+
 const HOTKEY_DICTATE: i32 = 1;
 const HOTKEY_CANCEL: i32 = 2;
 
@@ -1366,6 +1368,7 @@ impl App {
                 self.save_settings();
                 open_with_shell(&self.settings_path);
             }
+            id::WEBSITE => open_with_shell(Path::new(WEBSITE)),
             id::SETUP => self.show_view(View::Setup(0)),
             id::RESET => {
                 let confirm = item(
