@@ -7,7 +7,13 @@ use crate::{
     shell::{UiEvent, push_event},
 };
 use objc2_app_kit::NSEventModifierFlags;
-use std::{cell::RefCell, ffi::c_void, ptr, sync::Once};
+use objc2_core_graphics::{CGEventSource, CGEventSourceStateID};
+use std::{
+    cell::{Cell, RefCell},
+    ffi::c_void,
+    ptr,
+    sync::Once,
+};
 
 /// The Escape key, as the panel reports it.
 pub const ESCAPE_KEY: u16 = 0x1B;
@@ -98,9 +104,13 @@ impl Shortcut {
         (F1..F1 + FUNCTION_KEYS.len() as u16).contains(&self.key)
     }
 
-    /// Whether the shortcut is down right now.
+    /// Whether the key of this registered shortcut is down right now.
     pub fn is_held(self) -> bool {
-        HELD.with_borrow(|held| held.contains(&self))
+        let find = |all: &Vec<Entry>| Some(all.iter().find(|e| e.shortcut == self)?.code);
+        let session = CGEventSourceStateID::CombinedSessionState;
+        REGISTERED
+            .with_borrow(find)
+            .is_some_and(|code| CGEventSource::key_state(session, code))
     }
 
     /// Whether this types a character: Option turns most keys into symbols.
@@ -282,8 +292,12 @@ struct EventType {
 }
 
 const KEYBOARD: u32 = u32::from_be_bytes(*b"keyb");
-const PRESSED: u32 = 5;
-const RELEASED: u32 = 6;
+const RAW_KEY: u32 = 1;
+const HOT_KEY: u32 = 5;
+const KEY_CODE: u32 = u32::from_be_bytes(*b"kcod");
+const KEY_MODIFIERS: u32 = u32::from_be_bytes(*b"kmod");
+const NUMBER: u32 = u32::from_be_bytes(*b"magn");
+const NOT_HANDLED: i32 = -9874;
 const DIRECT_OBJECT: u32 = u32::from_be_bytes(*b"----");
 const HOT_KEY_ID: u32 = u32::from_be_bytes(*b"hkid");
 const SIGNATURE: u32 = u32::from_be_bytes(*b"Vxrl");
@@ -312,6 +326,7 @@ unsafe extern "C" {
         typed: *mut u16,
     ) -> i32;
     fn GetApplicationEventTarget() -> *mut c_void;
+    fn GetEventDispatcherTarget() -> *mut c_void;
     fn InstallEventHandler(
         target: *mut c_void,
         handler: Handler,
@@ -320,7 +335,6 @@ unsafe extern "C" {
         data: *mut c_void,
         installed: *mut *mut c_void,
     ) -> i32;
-    fn GetEventKind(event: *mut c_void) -> u32;
     fn GetEventParameter(
         event: *mut c_void,
         name: u32,
@@ -328,7 +342,7 @@ unsafe extern "C" {
         actual_kind: *mut u32,
         size: usize,
         actual_size: *mut usize,
-        value: *mut HotKeyId,
+        value: *mut c_void,
     ) -> i32;
     fn RegisterEventHotKey(
         code: u32,
@@ -347,104 +361,175 @@ unsafe extern "C" {
     fn CFRelease(object: *const c_void);
 }
 
+struct Entry {
+    id: i32,
+    shortcut: Shortcut,
+    code: u16,
+    /// Null while our menu is open.
+    handle: *mut c_void,
+}
+
 thread_local! {
-    static REGISTERED: RefCell<Vec<(i32, Shortcut)>> = const { RefCell::new(Vec::new()) };
-    static HELD: RefCell<Vec<Shortcut>> = const { RefCell::new(Vec::new()) };
+    static REGISTERED: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
+    static MENU_OPEN: Cell<bool> = const { Cell::new(false) };
+}
+
+fn parameter<T: Default>(event: *mut c_void, name: u32, kind: u32) -> Option<T> {
+    let mut value = T::default();
+    // SAFETY: Carbon passes a valid event; the size matches the value, whose
+    // type is the documented one for `kind`.
+    let status = unsafe {
+        GetEventParameter(
+            event,
+            name,
+            kind,
+            ptr::null_mut(),
+            size_of::<T>(),
+            ptr::null_mut(),
+            (&raw mut value).cast(),
+        )
+    };
+    (status == 0).then_some(value)
 }
 
 extern "C" fn on_hot_key(_next: *mut c_void, event: *mut c_void, _data: *mut c_void) -> i32 {
-    let mut key = HotKeyId::default();
-    // SAFETY: Carbon passes a valid event; the size matches the value.
-    let (status, kind) = unsafe {
-        let status = GetEventParameter(
-            event,
-            DIRECT_OBJECT,
-            HOT_KEY_ID,
-            ptr::null_mut(),
-            size_of::<HotKeyId>(),
-            ptr::null_mut(),
-            &mut key,
-        );
-        (status, GetEventKind(event))
+    let Some(key) = parameter::<HotKeyId>(event, DIRECT_OBJECT, HOT_KEY_ID) else {
+        return NOT_HANDLED;
     };
-    let id = key.id as i32;
-    let known = REGISTERED.with_borrow(|all| all.iter().find(|(i, _)| *i == id).map(|(_, s)| *s));
-    let Some(shortcut) = known.filter(|_| status == 0) else {
-        return status;
+    push_event(UiEvent::Hotkey(key.id as i32));
+    0
+}
+
+/// Sees keys that go to our own open menu.
+extern "C" fn on_menu_key(_next: *mut c_void, event: *mut c_void, _data: *mut c_void) -> i32 {
+    let code = parameter::<u32>(event, KEY_CODE, NUMBER);
+    let modifiers = parameter::<u32>(event, KEY_MODIFIERS, NUMBER);
+    let (true, Some(code), Some(modifiers)) = (MENU_OPEN.get(), code, modifiers) else {
+        return NOT_HANDLED;
     };
-    HELD.with_borrow_mut(|held| {
-        held.retain(|s| *s != shortcut);
-        if kind == PRESSED {
-            held.push(shortcut);
+    let modifiers = modifiers & (COMMAND | SHIFT | OPTION | CONTROL);
+    let pressed = REGISTERED.with_borrow(|all| {
+        let hit = |e: &&Entry| u32::from(e.code) == code && e.shortcut.modifiers() == modifiers;
+        all.iter().find(hit).map(|e| e.id)
+    });
+    let Some(id) = pressed else {
+        return NOT_HANDLED;
+    };
+    push_event(UiEvent::Hotkey(id));
+    0
+}
+
+/// macOS holds back global shortcuts of the app whose menu is open. So they are
+/// given back meanwhile, and recognized among the keys that the menu gets.
+pub(crate) fn menu_opened() {
+    if MENU_OPEN.replace(true) {
+        return;
+    }
+    REGISTERED.with_borrow_mut(|all| {
+        for entry in all.iter_mut() {
+            release(&mut entry.handle);
         }
     });
-    if kind == PRESSED {
-        push_event(UiEvent::Hotkey(id));
+}
+
+pub(crate) fn menu_closed() {
+    if !MENU_OPEN.replace(false) {
+        return;
     }
-    0
+    REGISTERED.with_borrow_mut(|all| {
+        for entry in all.iter_mut() {
+            match register(entry.id, entry.shortcut, entry.code) {
+                Ok(handle) => entry.handle = handle,
+                Err(e) => eprintln!("shortcut: {e}"),
+            }
+        }
+    });
+}
+
+fn release(handle: &mut *mut c_void) {
+    let handle = std::mem::replace(handle, ptr::null_mut());
+    if !handle.is_null() {
+        // SAFETY: registered by `register` and given back once.
+        unsafe { UnregisterEventHotKey(handle) };
+    }
+}
+
+fn register(id: i32, shortcut: Shortcut, code: u16) -> Result<*mut c_void> {
+    let name = HotKeyId {
+        signature: SIGNATURE,
+        id: id as u32,
+    };
+    let mut handle = ptr::null_mut();
+    // SAFETY: called on the main thread, where the handler runs too.
+    let status = unsafe {
+        RegisterEventHotKey(
+            code.into(),
+            shortcut.modifiers(),
+            name,
+            GetApplicationEventTarget(),
+            EXCLUSIVE,
+            &mut handle,
+        )
+    };
+    if status != 0 || handle.is_null() {
+        let message = format!("{shortcut} is not available (code {status})");
+        return Err(Error::new(message));
+    }
+    Ok(handle)
+}
+
+fn listen() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: called on the main thread, where the handlers run too. The
+        // event types are copied.
+        unsafe {
+            for (target, handler, kind) in [
+                (GetApplicationEventTarget(), on_hot_key as Handler, HOT_KEY),
+                (GetEventDispatcherTarget(), on_menu_key as Handler, RAW_KEY),
+            ] {
+                let class = KEYBOARD;
+                let kind = EventType { class, kind };
+                let nothing = ptr::null_mut();
+                InstallEventHandler(target, handler, 1, &kind, nothing, ptr::null_mut());
+            }
+        }
+    });
 }
 
 /// A registered shortcut; dropping it gives the combination back.
 pub struct Registration {
-    handle: *mut c_void,
     id: i32,
-    shortcut: Shortcut,
 }
 
 impl Registration {
     /// Fails if another program already owns the combination.
     pub fn new(_window: Window, id: i32, shortcut: Shortcut) -> Result<Self> {
-        static HANDLER: Once = Once::new();
-        let mut handle = ptr::null_mut();
-        // SAFETY: called on the main thread, where the handler runs too.
-        let status = unsafe {
-            HANDLER.call_once(|| {
-                let types = [PRESSED, RELEASED].map(|kind| EventType {
-                    class: KEYBOARD,
-                    kind,
-                });
-                InstallEventHandler(
-                    GetApplicationEventTarget(),
-                    on_hot_key,
-                    types.len(),
-                    types.as_ptr(),
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                );
-            });
-            let name = HotKeyId {
-                signature: SIGNATURE,
-                id: id as u32,
-            };
-            RegisterEventHotKey(
-                shortcut.code().into(),
-                shortcut.modifiers(),
-                name,
-                GetApplicationEventTarget(),
-                EXCLUSIVE,
-                &mut handle,
-            )
+        listen();
+        let code = shortcut.code();
+        let handle = if MENU_OPEN.get() {
+            ptr::null_mut()
+        } else {
+            register(id, shortcut, code)?
         };
-        if status != 0 || handle.is_null() {
-            let message = format!("{shortcut} is not available (code {status})");
-            return Err(Error::new(message));
-        }
-        REGISTERED.with_borrow_mut(|all| all.push((id, shortcut)));
-        Ok(Self {
-            handle,
+        let entry = Entry {
             id,
             shortcut,
-        })
+            code,
+            handle,
+        };
+        REGISTERED.with_borrow_mut(|all| all.push(entry));
+        Ok(Self { id })
     }
 }
 
 impl Drop for Registration {
     fn drop(&mut self) {
-        // SAFETY: registered above and given back once.
-        unsafe { UnregisterEventHotKey(self.handle) };
-        let own = (self.id, self.shortcut);
-        REGISTERED.with_borrow_mut(|all| all.retain(|r| *r != own));
-        HELD.with_borrow_mut(|held| held.retain(|s| *s != self.shortcut));
+        REGISTERED.with_borrow_mut(|all| {
+            if let Some(at) = all.iter().position(|e| e.id == self.id) {
+                release(&mut all.remove(at).handle);
+            }
+        });
     }
 }
 

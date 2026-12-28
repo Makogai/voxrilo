@@ -1,7 +1,7 @@
 use crate::{
     Error, Result, Window,
     canvas::{Color, Rect, fill},
-    hotkey::Shortcut,
+    hotkey::{self, Shortcut},
     main_thread,
     overlay::LIVE,
     shell::{delegate, later},
@@ -95,6 +95,7 @@ impl Tray {
     /// Fills the menu, which is opening.
     pub fn open_menu(&self, items: Vec<MenuItem>) -> Result<()> {
         OPEN.set(Some(self.menu.clone()));
+        hotkey::menu_opened();
         update_menu(items);
         Ok(())
     }
@@ -135,6 +136,7 @@ thread_local! {
 /// The menu of the icon is gone.
 pub(crate) fn closed() {
     OPEN.set(None);
+    hotkey::menu_closed();
 }
 
 /// Gives the open menu new entries.

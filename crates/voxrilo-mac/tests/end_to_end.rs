@@ -27,10 +27,10 @@ fn main() {
 #[cfg(target_os = "macos")]
 mod field {
     use block2::RcBlock;
-    use objc2::{MainThreadMarker, MainThreadOnly};
+    use objc2::{MainThreadMarker, MainThreadOnly, sel};
     use objc2_app_kit::{
-        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSSecureTextField,
-        NSTextField, NSWindow, NSWindowStyleMask,
+        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSMenu, NSMenuItem,
+        NSSecureTextField, NSTextField, NSWindow, NSWindowStyleMask,
     };
     use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSTimer};
     use std::cell::RefCell;
@@ -73,12 +73,25 @@ mod field {
             content.addSubview(field);
         }
         window.makeKeyAndOrderFront(None);
+        // Cmd+A works only through a menu.
+        let (bar, top, edit) = (NSMenu::new(mtm), NSMenuItem::new(mtm), NSMenu::new(mtm));
+        // SAFETY: the action exists on the text fields.
+        unsafe {
+            let all = NSString::from_str("Select All");
+            let key = NSString::from_str("a");
+            edit.addItemWithTitle_action_keyEquivalent(&all, Some(sel!(selectAll:)), &key);
+        }
+        top.setSubmenu(Some(&edit));
+        bar.addItem(&top);
+        app.setMainMenu(Some(&bar));
         let written = RefCell::new(String::from("nothing yet"));
         let watch = RcBlock::new(move |_: std::ptr::NonNull<NSTimer>| {
-            let now: String = fields
-                .iter()
-                .map(|f| format!("{}\n", f.stringValue()))
-                .collect();
+            // Asking a field directly would end the editing of the text.
+            let text = |f: &objc2::rc::Retained<NSTextField>| match f.currentEditor() {
+                Some(editor) => editor.string(),
+                None => f.stringValue(),
+            };
+            let now: String = fields.iter().map(|f| format!("{}\n", text(f))).collect();
             if *written.borrow() != now {
                 std::fs::write(&file, &now).unwrap();
                 written.replace(now);
@@ -460,13 +473,17 @@ mod driver {
             if look == "light" {
                 part("dictation", || dictation(&start(), &ours));
                 part("focus", || focus(&start(), &ours, &other));
+                part("textedit", || text_edit(&start(), &folder));
                 part("escape", || escape(&start(), &ours));
                 part("menu-shortcut", || shortcut_in_menu(&start(), &ours));
             }
             part("settings", || settings(&start(), look));
             part("setup", || setup(&start(), look));
         }
-        part("idle", idle);
+        part("idle", || {
+            ours.focus(0);
+            idle();
+        });
         fs::remove_dir_all(&folder).unwrap();
         println!(
             "{} checks passed, {} parts failed",
@@ -492,6 +509,41 @@ mod driver {
         }
         report(&app.steps());
         passed("text arrives exactly once and replaces the selection");
+    }
+
+    /// A real app, with formatted text.
+    fn text_edit(app: &Voxrilo, folder: &Path) {
+        let file = folder.join("note.txt");
+        fs::write(&file, "Before. ").unwrap();
+        let open = Command::new("/usr/bin/open")
+            .args(["-a", "TextEdit"])
+            .arg(&file)
+            .status();
+        assert!(open.unwrap().success());
+        let tell = |what: &str| {
+            let script = format!("tell application \"TextEdit\" to {what}");
+            output("/usr/bin/osascript", &["-e", &script])
+        };
+        until("TextEdit", || {
+            tell("get text of document 1")
+                .contains("Before")
+                .then_some(())
+        });
+        sleep(ms(1500));
+        press(&[COMMAND], DOWN);
+        app.dictate(ms(4000));
+        app.wait_for("inserted", 1);
+        sleep(ms(600));
+        let text = tell("get text of document 1");
+        picture("textedit", None);
+        tell("close document 1 saving no");
+        tell("quit");
+        println!("TextEdit: {text}");
+        assert!(
+            text.starts_with("Before. And") && times(&text) == 1,
+            "{text}"
+        );
+        passed("dictation into TextEdit");
     }
 
     fn focus(app: &Voxrilo, ours: &Fields, other: &Fields) {
@@ -570,7 +622,7 @@ mod driver {
             took.push(app.open_menu());
             if round == 4 {
                 picture(&format!("menu-{look}"), None);
-                for _ in 0..6 {
+                for _ in 0..4 {
                     press(&[], DOWN);
                 }
                 press(&[], RIGHT);
@@ -674,7 +726,7 @@ mod driver {
                 .map(str::to_owned);
             found.unwrap_or(text)
         };
-        sleep(ms(2000));
+        sleep(ms(5000));
         println!("idle after start: {}", line(memory()));
         let used = || output("/bin/ps", &["-o", "time=,rss=", "-p", &id]);
         let before = used();
