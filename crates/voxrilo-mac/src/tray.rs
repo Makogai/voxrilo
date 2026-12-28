@@ -91,23 +91,10 @@ impl Tray {
         Ok(())
     }
 
-    /// Opens the menu below the icon.
+    /// Fills the menu, which is opening.
     pub fn open_menu(&self, items: Vec<MenuItem>) -> Result<()> {
-        let mtm = main_thread();
-        let menu = build(&items, mtm);
-        let item = self.item.clone();
-        later(move || {
-            // With a menu, a click on the icon opens it in the usual place and
-            // keeps the icon highlighted. Returns when the menu is closed.
-            OPEN.set(Some(menu.clone()));
-            item.setMenu(Some(&menu));
-            if let Some(button) = item.button(mtm) {
-                // SAFETY: the sender may be nothing.
-                unsafe { button.performClick(None) };
-            }
-            item.setMenu(None);
-            OPEN.set(None);
-        });
+        OPEN.set(Some(self.menu.clone()));
+        update_menu(items);
         Ok(())
     }
 }

@@ -4,7 +4,7 @@
 //! one after the other, also while a menu is open, and never while the
 //! application is still busy with an earlier one.
 
-use crate::{Error, Result, main_thread};
+use crate::{Error, Result, main_thread, tray};
 use block2::RcBlock;
 use objc2::{
     MainThreadMarker, MainThreadOnly, define_class, msg_send,
@@ -14,8 +14,8 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSAlert, NSAlertStyle, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate,
-    NSControl, NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSWorkspace,
-    NSWorkspaceWillSleepNotification,
+    NSControl, NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuDelegate, NSMenuItem,
+    NSWorkspace, NSWorkspaceWillSleepNotification,
 };
 use objc2_core_foundation::{
     CFRetained, CFRunLoop, CFRunLoopSource, CFRunLoopSourceContext, kCFRunLoopCommonModes,
@@ -112,7 +112,11 @@ pub(crate) fn later(work: impl Fn() + 'static) {
     }
 }
 
-unsafe extern "C-unwind" fn drain(_: *mut c_void) {
+unsafe extern "C-unwind" fn on_signal(_: *mut c_void) {
+    drain();
+}
+
+fn drain() {
     if WOKEN.swap(false, Ordering::AcqRel) {
         EVENTS.with_borrow_mut(|events| events.push_back(UiEvent::Wake));
     }
@@ -179,6 +183,21 @@ define_class!(
         }
     }
 
+    // SAFETY: the signatures match the protocol.
+    unsafe impl NSMenuDelegate for Delegate {
+        /// The menu bar is about to show our menu. It waits for the entries.
+        #[unsafe(method(menuNeedsUpdate:))]
+        fn needs_update(&self, _menu: &NSMenu) {
+            push_event(UiEvent::TrayMenu);
+            drain();
+        }
+
+        #[unsafe(method(menuDidClose:))]
+        fn closed(&self, _menu: &NSMenu) {
+            tray::closed();
+        }
+    }
+
     // SAFETY: the signatures match how the selectors are used below and by the
     // tray and the panel.
     impl Delegate {
@@ -200,11 +219,6 @@ define_class!(
         #[unsafe(method(permissionsChanged:))]
         fn permissions_changed(&self, _notification: &NSNotification) {
             push_event(UiEvent::PanelRescaled);
-        }
-
-        #[unsafe(method(trayClicked:))]
-        fn tray_clicked(&self, _sender: Option<&AnyObject>) {
-            push_event(UiEvent::TrayMenu);
         }
 
         #[unsafe(method(menuChosen:))]
@@ -359,9 +373,9 @@ impl HiddenWindow {
             hash: None,
             schedule: None,
             cancel: None,
-            perform: Some(drain),
+            perform: Some(on_signal),
         };
-        // SAFETY: the context is copied; `drain` runs on the main thread only.
+        // SAFETY: the context is copied; `on_signal` runs on the main thread only.
         let source = unsafe { CFRunLoopSource::new(None, 0, &mut context) }
             .ok_or_else(|| Error::new("the event loop could not be prepared"))?;
         // SAFETY: a constant of the framework.
