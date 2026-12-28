@@ -681,16 +681,20 @@ impl App {
                 self.look_again();
             }
             AudioEvent::Level(level) => drawn(self.overlay.set_level(level)),
+            // The recording is about to be handed over whole.
+            AudioEvent::Paused { .. } | AudioEvent::Resumed
+                if self.controller.state() != State::Listening =>
+            {
+                self.transcription.drop_draft();
+            }
             // Recognizing at each pause means the text is often ready by the
             // time the session ends.
             AudioEvent::Paused { samples, end } => {
-                if self.controller.state() == State::Listening {
-                    // The new job covers all that an unfinished look would.
-                    if self.live.as_mut().is_some_and(|l| l.look.take().is_some()) {
-                        self.drop_jobs();
-                    }
-                    self.recognize(samples, end);
+                // The new job covers all that an unfinished look would.
+                if self.live.as_mut().is_some_and(|l| l.look.take().is_some()) {
+                    self.drop_jobs();
                 }
+                self.recognize(samples, end);
             }
             AudioEvent::Snapshot(samples) => {
                 if self.controller.state() == State::Listening && self.live.is_some() {
@@ -699,10 +703,6 @@ impl App {
                         live.look = Some(job);
                     }
                 }
-            }
-            // The recording is about to be handed over whole.
-            AudioEvent::Resumed if self.controller.state() != State::Listening => {
-                self.transcription.drop_draft();
             }
             AudioEvent::Resumed => {
                 match self.transcription.resumed() {

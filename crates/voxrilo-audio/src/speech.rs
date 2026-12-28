@@ -34,7 +34,8 @@ pub fn contains_speech(samples: &[f32]) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Turn {
-    /// A short pause after speech: worth recognizing already.
+    /// A short pause after speech: worth recognizing already. Follows another
+    /// one directly if the words between them came in one block.
     Paused,
     /// Speech went on after `Paused`.
     Resumed,
@@ -88,6 +89,7 @@ impl EndDetector {
         let samples = &samples[skipped..];
         self.rest.extend_from_slice(samples);
         let whole = self.rest.len() / FRAME * FRAME;
+        let spoken_before = self.speech_frames;
         for start in (0..whole).step_by(FRAME) {
             let level = rms_db(&self.rest[start..start + FRAME]);
             self.count(level);
@@ -95,7 +97,8 @@ impl EndDetector {
         self.rest.drain(..whole);
         let spoke = self.speech_frames >= MIN_FRAMES;
         let paused = spoke && self.quiet >= PAUSE_FRAMES;
-        if paused != self.paused {
+        let new_words = self.speech_frames > spoken_before;
+        if paused != self.paused || (paused && new_words) {
             self.paused = paused;
             return Some(if paused { Turn::Paused } else { Turn::Resumed });
         }
@@ -250,6 +253,16 @@ mod tests {
             turns,
             [Turn::Paused, Turn::Resumed, Turn::Paused, Turn::Ended]
         );
+    }
+
+    #[test]
+    fn words_between_two_pauses_are_noticed_in_one_block() {
+        let first = [talk(2.0), noise(0.6, 0.001)].concat();
+        let late = [talk(0.5), noise(0.6, 0.001)].concat();
+        let mut detector = EndDetector::new(None, 0);
+        assert_eq!(detector.push(&first), Some(Turn::Paused));
+        assert_eq!(detector.push(&noise(0.1, 0.001)), None);
+        assert_eq!(detector.push(&late), Some(Turn::Paused));
     }
 
     #[test]
