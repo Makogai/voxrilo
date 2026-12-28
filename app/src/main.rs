@@ -1,6 +1,11 @@
 //! Voxrilo: press a shortcut, speak, and the text appears at the cursor.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "macos")]
+extern crate voxrilo_mac as platform;
+#[cfg(windows)]
+extern crate voxrilo_win as platform;
+
 mod app;
 mod choices;
 mod guard;

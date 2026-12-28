@@ -9,13 +9,13 @@ use crate::{
 };
 use platform::{
     Card, CardButton, Field, FieldWatcher, HiddenWindow, MenuItem, Overlay, Phase, SingleInstance,
-    Sound, Target, Tray, UiEvent, Waker, ask_before_uninstall, autostart_enabled, copy_text,
-    data_folder,
+    Sound, Target, Tray, UiEvent, Waker, ask_before_uninstall, ask_to_allow_typing,
+    autostart_enabled, copy_text, data_folder,
     hotkey::{CANDIDATES, ESCAPE_KEY, Registration, Shortcut, is_modifier_key},
     install, is_elevated_above_us, is_installed_copy, leave_menu, modifiers_down, open_with_shell,
     panel::{Panel, Widget},
     prepare_process, quit_running_copy, return_to_app, run_message_loop, set_autostart,
-    set_light_theme, type_text, update_menu, words,
+    set_light_theme, type_text, typing_allowed, update_menu, words,
 };
 use std::{
     error::Error,
@@ -80,6 +80,7 @@ mod button {
     pub const INSERT: u32 = 2;
     pub const COPY: u32 = 3;
     pub const DOWNLOAD: u32 = 4;
+    pub const ALLOW: u32 = 5;
 }
 
 /// News from other threads.
@@ -206,6 +207,8 @@ struct App {
     early: Option<EarlyCheck>,
     last_text: String,
     offered: String,
+    /// The user was told that the system does not let Voxrilo type yet.
+    told_to_allow: bool,
     wanted_model: &'static Model,
     /// `None` until the graphics card was looked for.
     suggested_model: Option<usize>,
@@ -336,6 +339,7 @@ impl App {
             early: None,
             last_text: String::new(),
             offered: String::new(),
+            told_to_allow: false,
             wanted_model: chosen_model(&settings),
             suggested_model: None,
             download: None,
@@ -434,6 +438,17 @@ impl App {
                     return;
                 }
                 self.offer_download();
+                return;
+            }
+            if !self.told_to_allow && !typing_allowed() {
+                // Only once: without it, the text still appears on a card.
+                self.told_to_allow = true;
+                self.card(
+                    "Allow Voxrilo to type for you",
+                    "Turn on Voxrilo in the list that opens. Until then, your words \
+                     appear here for you to copy.",
+                    &[(button::ALLOW, "Allow"), (button::DISMISS, "Not now")],
+                );
                 return;
             }
             self.close_card();
@@ -957,6 +972,17 @@ impl App {
 
     fn offer(&mut self, text: String, reason: InsertOutcome) {
         let title = match reason {
+            InsertOutcome::Failed | InsertOutcome::Unverified if !typing_allowed() => {
+                let buttons = [
+                    (button::COPY, "Copy"),
+                    (button::ALLOW, "Allow typing"),
+                    (button::DISMISS, "Dismiss"),
+                ];
+                let title = "Voxrilo is not allowed to type yet";
+                self.card(title, text.trim_end(), &buttons);
+                self.offered = text;
+                return;
+            }
             InsertOutcome::TargetChanged => {
                 "Click where the text should go, then choose Insert here"
             }
@@ -1025,6 +1051,7 @@ impl App {
             button::INSERT => self.start_insert(InsertKind::Here, text),
             button::COPY => self.copy(&text),
             button::DOWNLOAD => self.start_download(self.wanted_model),
+            button::ALLOW => ask_to_allow_typing(),
             _ => {}
         }
     }
@@ -1265,6 +1292,7 @@ impl App {
             heard: self.heard,
             autostart: autostart_enabled(),
             installed: is_installed_copy(),
+            typing_allowed: typing_allowed(),
             message: &self.message,
         };
         match self.view {
@@ -1369,6 +1397,7 @@ impl App {
                 open_with_shell(&self.settings_path);
             }
             id::WEBSITE => open_with_shell(Path::new(WEBSITE)),
+            id::ALLOW_TYPING => ask_to_allow_typing(),
             id::SETUP => self.show_view(View::Setup(0)),
             id::RESET => {
                 let confirm = item(

@@ -5,6 +5,8 @@
 //! with the session, so an idle Voxrilo has no open microphone.
 
 mod capture;
+#[cfg(target_os = "macos")]
+mod permission;
 mod resample;
 mod speech;
 mod wav;

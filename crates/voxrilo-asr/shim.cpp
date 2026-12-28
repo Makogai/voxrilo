@@ -4,7 +4,7 @@
 #include "whisper.h"
 #include "ggml-backend.h"
 #include <stddef.h>
-#ifdef VOXRILO_GPU
+#ifdef VOXRILO_VULKAN
 #include <stdlib.h>
 #include <windows.h>
 #endif
@@ -19,7 +19,10 @@ static void quiet(enum ggml_log_level level, const char *text, void *data) {
 // and power of the processor and are not worth it. On first use this decides
 // for the whole process whether the graphics driver gets loaded.
 static ggml_backend_dev_t find_card(void) {
-#ifdef VOXRILO_GPU
+#if defined(VOXRILO_METAL)
+    // Every Apple chip has one, and it shares the memory without copying.
+    return ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU);
+#elif defined(VOXRILO_VULKAN)
     // The library is linked lazily, so without it nothing may call into it.
     if (!LoadLibraryExA("vulkan-1.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32)) {
         _putenv_s("GGML_DISABLE_VULKAN", "1");

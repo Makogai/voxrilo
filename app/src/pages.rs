@@ -33,6 +33,7 @@ pub mod id {
     pub const SETUP: u32 = 91;
     pub const CANCEL_DOWNLOAD: u32 = 92;
     pub const WEBSITE: u32 = 93;
+    pub const ALLOW_TYPING: u32 = 94;
     pub const NEXT: u32 = 95;
     pub const BACK: u32 = 96;
     pub const TRY: u32 = 97;
@@ -70,6 +71,8 @@ pub struct Facts<'a> {
     pub heard: bool,
     pub autostart: bool,
     pub installed: bool,
+    /// Whether the system lets Voxrilo type into other apps.
+    pub typing_allowed: bool,
     pub message: &'a str,
 }
 
@@ -337,6 +340,14 @@ impl Page {
         );
     }
 
+    /// Shown only while something is missing.
+    fn permission(&mut self, facts: &Facts) {
+        if !facts.typing_allowed {
+            let note = "Turn on Voxrilo in the list that opens.";
+            self.action(id::ALLOW_TYPING, "Type into other apps", note, "Allow");
+        }
+    }
+
     fn language(&mut self, facts: &Facts) {
         let name = language::name(&facts.settings.language);
         let note = "Choosing one is more reliable than detecting it.";
@@ -431,7 +442,11 @@ pub fn settings_page(current: usize, facts: &Facts) -> Vec<Widget> {
                 facts,
                 RUN_ON,
                 "Run on",
-                "Automatic uses a dedicated graphics card if there is one.",
+                if cfg!(target_os = "macos") {
+                    "Automatic uses the graphics chip of your Mac."
+                } else {
+                    "Automatic uses a dedicated graphics card if there is one."
+                },
             );
         }
         4 => text(&mut p, facts),
@@ -445,6 +460,7 @@ pub fn settings_page(current: usize, facts: &Facts) -> Vec<Widget> {
             );
         }
         6 => {
+            p.permission(facts);
             let note = "Password fields are always refused.";
             p.choice(facts, UNVERIFIED, "When a field can't be checked", note);
             let note = "Settings and speech models. No audio, no text.";
@@ -644,6 +660,7 @@ pub fn setup_page(step: usize, facts: &Facts) -> Vec<Widget> {
             p.y = 140.0;
             p.meter(facts, 180.0, 10);
             p.microphone(facts);
+            p.permission(facts);
             let status = match (facts.testing, facts.heard) {
                 (_, true) => "Your microphone works.",
                 (true, false) => "Listening. Say something.",
@@ -808,6 +825,7 @@ mod tests {
                 heard: false,
                 autostart: true,
                 installed: busy,
+                typing_allowed: !busy,
                 message: "A message",
             };
             for (page, name) in PAGES.iter().enumerate() {

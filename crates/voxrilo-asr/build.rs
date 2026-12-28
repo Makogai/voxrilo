@@ -39,6 +39,21 @@ fn main() {
             .define("GGML_VULKAN", "ON")
             .define("CMAKE_PREFIX_PATH", sdk);
     }
+    let macos = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos");
+    let apple_chip = macos && env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64");
+    let metal = apple_chip && env::var_os("CARGO_FEATURE_GPU").is_some();
+    if macos {
+        config
+            .define("GGML_METAL", if metal { "ON" } else { "OFF" })
+            // The shaders travel inside the program.
+            .define("GGML_METAL_EMBED_LIBRARY", "ON")
+            .define("GGML_ACCELERATE", "ON")
+            .define("GGML_BLAS", "OFF");
+    }
+    if apple_chip {
+        // What the first Apple chip can do.
+        config.define("GGML_CPU_ARM_ARCH", "armv8.2-a+dotprod+fp16");
+    }
     let static_crt =
         env::var("CARGO_CFG_TARGET_FEATURE").is_ok_and(|f| f.split(',').any(|f| f == "crt-static"));
     if windows {
@@ -66,7 +81,10 @@ fn main() {
     let mut shim = cc::Build::new();
     shim.cpp(true);
     if vulkan.is_some() {
-        shim.define("VOXRILO_GPU", None);
+        shim.define("VOXRILO_VULKAN", None);
+    }
+    if metal {
+        shim.define("VOXRILO_METAL", None);
     }
     shim.file("shim.cpp")
         .include(source.join("include"))
@@ -92,6 +110,15 @@ fn main() {
         );
         println!("cargo:rustc-link-lib=vulkan-1");
         println!("cargo:rustc-link-lib=delayimp");
+    }
+    if metal {
+        println!("cargo:rustc-link-lib=static=ggml-metal");
+        for framework in ["Foundation", "Metal", "MetalKit"] {
+            println!("cargo:rustc-link-lib=framework={framework}");
+        }
+    }
+    if macos {
+        println!("cargo:rustc-link-lib=framework=Accelerate");
     }
     if windows {
         println!("cargo:rustc-link-lib=advapi32");
