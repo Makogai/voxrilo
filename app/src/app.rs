@@ -152,7 +152,13 @@ struct EarlyCheck {
 }
 
 /// An answer older than this no longer says where the text would go.
-const EARLY_CHECK_VALID: Duration = Duration::from_millis(600);
+/// On Linux apps answer within milliseconds, so they are always asked again: the
+/// user may have moved on to a password field.
+const EARLY_CHECK_VALID: Duration = if cfg!(target_os = "linux") {
+    Duration::ZERO
+} else {
+    Duration::from_millis(600)
+};
 
 struct PendingInsert {
     kind: InsertKind,

@@ -79,6 +79,7 @@ class Field:
         return json.loads(self.output.read_text(encoding="utf-8"))[field]
 
     def clear(self):
+        self.focus()
         press("ctrl+a")
         press("BackSpace")
         wait("an empty field", lambda: not self.text())
@@ -195,6 +196,16 @@ def test_changed_focus_types_nothing():
         app.wait_for("not-inserted", 2)
         time.sleep(0.3)
         assert (field.text(), field.text("password")) == ("", "")
+        # As late as possible: the text is about to be ready.
+        for times in (3, 4, 5):
+            field.focus()
+            app.dictate()
+            app.wait_for("recorded", times)
+            press("alt+p")
+            wait("an end", lambda: app.count("inserted") + app.count("not-inserted") == times)
+            time.sleep(0.3)
+            assert field.text("password") == ""
+            field.clear()
 
 
 def test_escape_discards():
