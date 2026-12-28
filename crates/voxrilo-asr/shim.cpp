@@ -6,10 +6,43 @@
 #include <stddef.h>
 #ifdef VOXRILO_GPU
 #include <stdlib.h>
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <dlfcn.h>
+#include <stdint.h>
+#endif
 #endif
 
 extern "C" {
+
+#if defined(VOXRILO_GPU) && !defined(_WIN32)
+// The functions that ggml needs from the Vulkan library by name; the rest it
+// asks for. Looking them up here instead of linking lets Voxrilo start on
+// computers without the library. `find_card` keeps ggml away from them there.
+static void *vulkan(const char *name) {
+    static void *library = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+    return library ? dlsym(library, name) : NULL;
+}
+
+typedef void (*any_fn)(void);
+any_fn vkGetInstanceProcAddr(void *instance, const char *name) {
+    static auto call = (any_fn (*)(void *, const char *))vulkan("vkGetInstanceProcAddr");
+    return call ? call(instance, name) : NULL;
+}
+any_fn vkGetDeviceProcAddr(void *device, const char *name) {
+    static auto call = (any_fn (*)(void *, const char *))vulkan("vkGetDeviceProcAddr");
+    return call(device, name);
+}
+void vkGetPhysicalDeviceFeatures2(void *device, void *features) {
+    static auto call = (void (*)(void *, void *))vulkan("vkGetPhysicalDeviceFeatures2");
+    call(device, features);
+}
+void vkCmdCopyBuffer(void *commands, void *from, void *to, uint32_t count, const void *regions) {
+    static auto call = (void (*)(void *, void *, void *, uint32_t, const void *))vulkan("vkCmdCopyBuffer");
+    call(commands, from, to, count, regions);
+}
+#endif
 
 static void quiet(enum ggml_log_level level, const char *text, void *data) {
     (void)level; (void)text; (void)data;
@@ -21,10 +54,17 @@ static void quiet(enum ggml_log_level level, const char *text, void *data) {
 static ggml_backend_dev_t find_card(void) {
 #ifdef VOXRILO_GPU
     // The library is linked lazily, so without it nothing may call into it.
+#ifdef _WIN32
     if (!LoadLibraryExA("vulkan-1.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32)) {
         _putenv_s("GGML_DISABLE_VULKAN", "1");
         return NULL;
     }
+#else
+    if (!vulkan("vkGetInstanceProcAddr")) {
+        setenv("GGML_DISABLE_VULKAN", "1", 1);
+        return NULL;
+    }
+#endif
     return ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU);
 #else
     return NULL;

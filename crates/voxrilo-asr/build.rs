@@ -30,14 +30,29 @@ fn main() {
         // OpenMP would add a runtime DLL; ggml has its own thread pool.
         .define("GGML_OPENMP", "OFF")
         .define("GGML_CCACHE", "OFF");
+    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64") {
+        // ggml leaves these out if SOURCE_DATE_EPOCH is set, as package builds
+        // do, which makes recognition many times slower.
+        for set in ["SSE42", "AVX", "AVX2", "BMI2", "FMA", "F16C"] {
+            config.define(format!("GGML_{set}"), "ON");
+        }
+    }
     let windows = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
-    let vulkan = (windows && env::var_os("CARGO_FEATURE_GPU").is_some()).then(vulkan_sdk);
+    let linux = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux");
+    let vulkan =
+        ((windows || linux) && env::var_os("CARGO_FEATURE_GPU").is_some()).then(vulkan_sdk);
     if let Some(sdk) = &vulkan {
         // SAFETY: build scripts are single-threaded at this point.
         unsafe { env::set_var("VULKAN_SDK", sdk) };
         config
             .define("GGML_VULKAN", "ON")
             .define("CMAKE_PREFIX_PATH", sdk);
+        if linux {
+            // `shim.cpp` loads the library itself, so there is nothing to link.
+            config
+                .define("Vulkan_INCLUDE_DIR", sdk.join("include"))
+                .define("Vulkan_LIBRARY", "unused");
+        }
     }
     let static_crt =
         env::var("CARGO_CFG_TARGET_FEATURE").is_ok_and(|f| f.split(',').any(|f| f == "crt-static"));
@@ -86,12 +101,18 @@ fn main() {
     }
     if let Some(sdk) = &vulkan {
         println!("cargo:rustc-link-lib=static=ggml-vulkan");
-        println!(
-            "cargo:rustc-link-search=native={}",
-            sdk.join("Lib").display()
-        );
-        println!("cargo:rustc-link-lib=vulkan-1");
-        println!("cargo:rustc-link-lib=delayimp");
+        if windows {
+            println!(
+                "cargo:rustc-link-search=native={}",
+                sdk.join("Lib").display()
+            );
+            println!("cargo:rustc-link-lib=vulkan-1");
+            println!("cargo:rustc-link-lib=delayimp");
+        }
+    }
+    if linux {
+        // After the libraries that need it.
+        println!("cargo:rustc-link-lib=stdc++");
     }
     if windows {
         println!("cargo:rustc-link-lib=advapi32");

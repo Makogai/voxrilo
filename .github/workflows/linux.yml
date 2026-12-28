@@ -1,0 +1,73 @@
+name: Linux
+on:
+  push:
+    branches: [main, linux]
+permissions:
+  contents: read
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev fonts-ubuntu fonts-noto-color-emoji
+      - run: sh scripts/fetch-whisper.sh
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --no-default-features --locked -- -D warnings
+      - run: cargo test --workspace --no-default-features --locked
+  desktop:
+    runs-on: ubuntu-22.04
+    env:
+      VULKAN: 1.4.370.0
+      VULKAN_SHA256: bb620dd5874ca198e07aebaff9a5824af6dc15074927dc93c43dc525bf42fdc4
+      VULKAN_SDK: /opt/vulkan
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install a small desktop
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev squashfs-tools \
+            xvfb hsetroot xfwm4 xfconf xfce4-panel x11-utils x11-xserver-utils xdotool xclip imagemagick \
+            dbus-x11 at-spi2-core python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0 python3-pyqt5 python3-dbus \
+            fonts-ubuntu fonts-noto-core fonts-noto-color-emoji desktop-file-utils appstream
+      - name: Install the Vulkan SDK
+        run: |
+          curl -sSfLo sdk.tar.xz "https://sdk.lunarg.com/sdk/download/$VULKAN/linux/vulkansdk-linux-x86_64-$VULKAN.tar.xz"
+          echo "$VULKAN_SHA256  sdk.tar.xz" | sha256sum -c
+          sudo mkdir -p "$VULKAN_SDK"
+          sudo tar -C "$VULKAN_SDK" --strip-components=2 -xf sdk.tar.xz --wildcards \
+            '*/x86_64/bin/glslc' '*/x86_64/include/*' '*/x86_64/share/cmake/*'
+          rm sdk.tar.xz
+      - run: sh scripts/package-linux.sh
+      - name: No folder names of the build computer in the program
+        run: |
+          mkdir pack && tar -C pack --strip-components=1 -xf dist/*.tar.gz
+          if strings pack/bin/voxrilo | grep -F "$HOME"; then exit 1; fi
+          desktop-file-validate pack/share/applications/*.desktop
+          appstreamcli validate --no-net pack/share/metainfo/*.xml
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ggml-base-q5_1.bin
+          key: ggml-base-q5_1-422f1ae4
+      - name: Get the Fast speech model
+        run: |
+          [ -f ggml-base-q5_1.bin ] || curl -fsSLO https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin
+          echo "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898  ggml-base-q5_1.bin" | sha256sum -c
+      - name: Use the app like a person
+        run: |
+          mkdir -p "$SCREENSHOTS"
+          crates/voxrilo-linux/tests/desktop/session.sh /usr/bin/python3 \
+            crates/voxrilo-linux/tests/desktop/end_to_end.py pack/bin/voxrilo \
+            ggml-base-q5_1.bin third_party/whisper.cpp/samples/jfk.wav
+        env:
+          SCREENSHOTS: ${{ github.workspace }}/screenshots
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: |
+            screenshots
+            dist
+          if-no-files-found: ignore

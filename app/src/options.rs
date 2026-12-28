@@ -1,7 +1,6 @@
 use std::{ffi::OsString, path::PathBuf};
 
-pub const USAGE: &str =
-    "Usage: voxrilo [--data-dir FOLDER] [--fixture FILE.wav] [--trace FILE] [--uninstall]";
+pub const USAGE: &str = "Usage: voxrilo [--toggle] [--data-dir FOLDER] [--fixture FILE.wav] [--trace FILE] [--uninstall]";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Options {
@@ -13,6 +12,8 @@ pub struct Options {
     pub trace: Option<PathBuf>,
     /// Removes the installed copy instead of starting.
     pub uninstall: bool,
+    /// Asks the running copy to start or stop dictating.
+    pub toggle: bool,
 }
 
 impl Options {
@@ -23,6 +24,10 @@ impl Options {
             let slot = match arg.to_str() {
                 Some("--uninstall") => {
                     options.uninstall = true;
+                    continue;
+                }
+                Some("--toggle") => {
+                    options.toggle = true;
                     continue;
                 }
                 Some("--data-dir") => &mut options.data_dir,
@@ -54,6 +59,7 @@ mod tests {
         assert_eq!(options.data_dir, Some("d".into()));
         assert!(!options.uninstall);
         assert!(parse(&["--uninstall"]).unwrap().uninstall);
+        assert!(parse(&["--toggle"]).unwrap().toggle);
     }
 
     #[test]
