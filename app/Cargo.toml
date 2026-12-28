@@ -18,9 +18,12 @@ voxrilo-core.workspace = true
 voxrilo-audio.workspace = true
 voxrilo-asr.workspace = true
 
-# Every platform crate offers the same interface under the same name.
+# Every platform crate offers the same interface. `main.rs` names the one in use `platform`.
 [target.'cfg(windows)'.dependencies]
-platform = { package = "voxrilo-win", path = "../crates/voxrilo-win" }
+voxrilo-win.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+voxrilo-linux.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading"] }
