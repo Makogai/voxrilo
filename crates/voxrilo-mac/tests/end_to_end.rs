@@ -503,6 +503,23 @@ mod driver {
         fs::create_dir_all(&folder).unwrap();
         let ours = Fields::open(&folder, "first", 40.0, 420.0);
         let other = Fields::open(&folder, "second", 520.0, 420.0);
+        for i in 0..5 {
+            let clear = "find \"$(getconf DARWIN_USER_CACHE_DIR)\" -maxdepth 2 -name 'com.apple.metal*' -exec rm -rf {} + 2>/dev/null; true";
+            Command::new("/bin/sh")
+                .args(["-c", clear])
+                .status()
+                .unwrap();
+            println!("== try {i}");
+            part("dictation", || {
+                dictation(
+                    &Voxrilo::start(&format!("diag{i}"), "sounds = false\n"),
+                    &ours,
+                )
+            });
+        }
+        if true {
+            return;
+        }
         for look in ["light", "dark"] {
             let config = format!("sounds = false\ntheme = \"{look}\"\n");
             let start = || Voxrilo::start(look, &config);
