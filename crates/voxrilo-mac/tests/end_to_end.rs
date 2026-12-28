@@ -640,6 +640,15 @@ mod driver {
         sleep(ms(400));
         assert_eq!((ours.text(0), ours.text(1)), (String::new(), String::new()));
         passed("another field in the same window: nothing is typed");
+
+        ours.focus(0);
+        app.dictate(ms(4000));
+        ours.focus(2);
+        app.wait_for("not-inserted", 3);
+        sleep(ms(400));
+        assert_eq!((ours.text(0), ours.text(2)), (String::new(), String::new()));
+        assert_eq!(app.count("inserted"), 1);
+        passed("a password field after the recording: nothing is typed");
     }
 
     fn escape(app: &Voxrilo, ours: &Fields) {

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/voxrilo-core", "crates/voxrilo-audio", "crates/voxrilo-asr", "crates/voxrilo-win", "crates/voxrilo-mac", "app"]
+members = ["crates/voxrilo-core", "crates/voxrilo-audio", "crates/voxrilo-asr", "crates/voxrilo-win", "crates/voxrilo-linux", "crates/voxrilo-mac", "app"]
 
 [workspace.package]
 version = "0.5.0"
@@ -12,12 +12,15 @@ publish = false
 voxrilo-core = { path = "crates/voxrilo-core" }
 voxrilo-audio = { path = "crates/voxrilo-audio" }
 voxrilo-asr = { path = "crates/voxrilo-asr", default-features = false }
+voxrilo-win = { path = "crates/voxrilo-win" }
+voxrilo-linux = { path = "crates/voxrilo-linux" }
+voxrilo-mac = { path = "crates/voxrilo-mac" }
 serde = { version = "1.0.230", features = ["derive"] }
 toml = "1.2.3"
 cpal = "0.18.2"
 rtrb = "0.4.1"
 sha2 = "0.11.3"
-ureq = { version = "3.6.1", default-features = false, features = ["native-tls"] }
+ureq = { version = "3.6.1", default-features = false }
 cmake = "0.1.58"
 cc = "1"
 # Same version as cpal uses, so that only one copy is built.

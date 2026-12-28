@@ -37,3 +37,49 @@ jobs:
           name: windows
           path: dist/Voxrilo-windows-x64.zip
           if-no-files-found: error
+  linux:
+    # The oldest supported system: the program needs its C library or a newer one.
+    runs-on: ubuntu-22.04
+    env:
+      VULKAN_SHA256: bb620dd5874ca198e07aebaff9a5824af6dc15074927dc93c43dc525bf42fdc4
+      VULKAN_SDK: /opt/vulkan
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev squashfs-tools
+      - name: Install the Vulkan SDK
+        run: |
+          curl -sSfLo sdk.tar.xz "https://sdk.lunarg.com/sdk/download/$VULKAN/linux/vulkansdk-linux-x86_64-$VULKAN.tar.xz"
+          echo "$VULKAN_SHA256  sdk.tar.xz" | sha256sum -c
+          sudo mkdir -p "$VULKAN_SDK"
+          sudo tar -C "$VULKAN_SDK" --strip-components=2 -xf sdk.tar.xz --wildcards \
+            '*/x86_64/bin/glslc' '*/x86_64/include/*' '*/x86_64/share/cmake/*'
+          rm sdk.tar.xz
+      - run: sh scripts/package-linux.sh
+      - name: Name the files
+        run: |
+          mkdir out
+          for kind in AppImage deb tar.gz; do mv dist/*."$kind" "out/Voxrilo-linux-x86_64.$kind"; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: out/*
+          if-no-files-found: error
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: files
+          merge-multiple: true
+      - name: Make a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd files
+          sha256sum * > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "Voxrilo ${GITHUB_REF_NAME#v}"

@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Voxrilo
+Comment=Your voice. Anywhere.
+Exec=voxrilo
+Icon=io.github.makogai.Voxrilo
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=dictation;speech;voice;microphone;
+StartupNotify=false
+StartupWMClass=Voxrilo
+Actions=toggle;
+
+[Desktop Action toggle]
+Name=Start or stop dictating
+Exec=voxrilo --toggle

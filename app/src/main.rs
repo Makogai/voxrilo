@@ -1,6 +1,9 @@
 //! Voxrilo: press a shortcut, speak, and the text appears at the cursor.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+// The crate for this system. All of them offer the same interface.
+#[cfg(target_os = "linux")]
+extern crate voxrilo_linux as platform;
 #[cfg(target_os = "macos")]
 extern crate voxrilo_mac as platform;
 #[cfg(windows)]

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.makogai.Voxrilo</id>
+  <name>Voxrilo</name>
+  <summary>Dictation for every app</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary=https://github.com/Makogai/voxrilo</project_license>
+  <developer id="io.github.makogai"><name>Makogai</name></developer>
+  <description>
+    <p>Press a shortcut, speak, and your words appear where the cursor is. Voxrilo recognizes speech on your own computer. Nothing you say leaves it.</p>
+    <ul>
+      <li>Works in every app with a text field</li>
+      <li>Understands about a hundred languages</li>
+      <li>Never types into password fields</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.makogai.Voxrilo.desktop</launchable>
+  <url type="homepage">https://makogai.github.io/voxrilo/</url>
+  <url type="bugtracker">https://github.com/Makogai/voxrilo/issues</url>
+  <categories>
+    <category>Utility</category>
+    <category>Accessibility</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

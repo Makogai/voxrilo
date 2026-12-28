@@ -15,7 +15,14 @@ gpu = []
 
 [dependencies]
 sha2.workspace = true
-ureq.workspace = true
+
+# Secure connections come from the system, except on Linux, where the library
+# for them differs between distributions.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+ureq = { workspace = true, features = ["native-tls"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ureq = { workspace = true, features = ["rustls"] }
 
 [build-dependencies]
 cmake.workspace = true

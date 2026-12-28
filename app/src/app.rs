@@ -144,17 +144,6 @@ enum InsertKind {
     Here,
 }
 
-/// The field, asked for when the recording stops. Apps can take half a second to
-/// answer, and often the text is ready before that.
-struct EarlyCheck {
-    ticket: u64,
-    asked: Instant,
-    reply: Option<Option<Field>>,
-}
-
-/// An answer older than this no longer says where the text would go.
-const EARLY_CHECK_VALID: Duration = Duration::from_millis(600);
-
 struct PendingInsert {
     kind: InsertKind,
     text: String,
@@ -204,7 +193,6 @@ struct App {
     origin: Origin,
     origin_ticket: u64,
     pending: Option<PendingInsert>,
-    early: Option<EarlyCheck>,
     last_text: String,
     offered: String,
     /// The user was told that the system does not let Voxrilo type yet.
@@ -234,6 +222,10 @@ struct App {
 
 pub fn run(options: Options) -> Result<(), Box<dyn Error>> {
     let started = Instant::now();
+    #[cfg(target_os = "linux")]
+    if options.toggle && platform::toggle_running_copy() {
+        return Ok(());
+    }
     prepare_process();
     // A copy with its own data folder is independent, as in the tests.
     let mut instance = None;
@@ -336,7 +328,6 @@ impl App {
             },
             origin_ticket: 0,
             pending: None,
-            early: None,
             last_text: String::new(),
             offered: String::new(),
             told_to_allow: false,
@@ -422,6 +413,16 @@ impl App {
             } => {
                 self.on_shortcut_keys(key, Shortcut::from_keys(key, ctrl, alt, shift, win));
             }
+            #[cfg(target_os = "linux")]
+            UiEvent::Toggle => {
+                leave_menu();
+                self.begin_or(Event::ToggleRequested);
+            }
+            #[cfg(target_os = "linux")]
+            UiEvent::Trouble(trouble) => {
+                let (title, body) = trouble.text();
+                self.notice(title, body);
+            }
             UiEvent::PanelRescaled => self.refresh(),
             UiEvent::PanelClosed => self.close_panel(),
             UiEvent::SessionEnding => return false,
@@ -492,11 +493,6 @@ impl App {
                 if let Some(capture) = &self.capture {
                     capture.stop();
                 }
-                self.early = Some(EarlyCheck {
-                    ticket: self.ask_field(),
-                    asked: Instant::now(),
-                    reply: None,
-                });
             }
             Action::DiscardAudio(_) => {
                 self.stop_live();
@@ -882,26 +878,19 @@ impl App {
         } else if let Some(pending) = self.pending.as_mut().filter(|p| p.ticket == ticket) {
             pending.field = Some(field);
             self.try_insert();
-        } else if let Some(early) = self.early.as_mut().filter(|e| e.ticket == ticket) {
-            early.reply = Some(field);
         }
     }
 
     fn start_insert(&mut self, kind: InsertKind, text: String) {
-        let early = self.early.take().filter(|e| {
-            matches!(kind, InsertKind::Session(_)) && e.asked.elapsed() < EARLY_CHECK_VALID
-        });
-        let check = early.unwrap_or_else(|| EarlyCheck {
-            ticket: self.ask_field(),
-            asked: Instant::now(),
-            reply: None,
-        });
+        // Always asked afresh: the user may have moved on to a password field in
+        // the same window since the recording stopped.
+        let ticket = self.ask_field();
         self.pending = Some(PendingInsert {
             kind,
             text,
-            ticket: check.ticket,
-            field: check.reply,
-            asked: check.asked,
+            ticket,
+            field: None,
+            asked: Instant::now(),
         });
         self.window.start_timer(TIMER_INSERT, 15);
         self.try_insert();
