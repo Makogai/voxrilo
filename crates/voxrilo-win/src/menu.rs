@@ -439,7 +439,7 @@ fn redraw() {
         ))
     });
     if let Some((window, at, canvas)) = drawn
-        && let Err(e) = present(window, &canvas, at)
+        && let Err(e) = present(window, &canvas, at, 255)
     {
         eprintln!("menu: {}", e.message());
     }

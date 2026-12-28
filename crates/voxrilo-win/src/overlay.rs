@@ -1,5 +1,6 @@
 use crate::{
     canvas::{Canvas, Color, Font, Rect, measure},
+    motion,
     shell::create_window,
     wide,
 };
@@ -9,18 +10,14 @@ use std::{
 };
 use windows::Win32::{
     Foundation::{COLORREF, HWND, POINT, SIZE},
-    Graphics::Gdi::{
-        AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION, GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY,
-        MONITORINFO, MonitorFromWindow,
-    },
+    Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromWindow},
     System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
     UI::{
         HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
         WindowsAndMessaging::{
-            DestroyWindow, GWL_EXSTYLE, GetWindowLongPtrW, SW_HIDE, SW_SHOWNOACTIVATE,
-            SetWindowLongPtrW, SetWindowTextW, ShowWindow, ULW_ALPHA, UpdateLayeredWindow,
-            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-            WS_POPUP,
+            DestroyWindow, GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowTextW,
+            ULW_ALPHA, UpdateLayeredWindow, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
         },
     },
 };
@@ -151,8 +148,7 @@ impl Overlay {
     pub fn hide(&mut self) {
         self.content = None;
         self.hits.clear();
-        // SAFETY: our own window.
-        let _ = unsafe { ShowWindow(self.window, SW_HIDE) };
+        motion::hide(self.window);
     }
 
     /// Feeds the microphone level; the waveform spreads out from its middle.
@@ -209,8 +205,7 @@ impl Overlay {
             SetWindowLongPtrW(self.window, GWL_EXSTYLE, style);
         }
         self.draw()?;
-        // SAFETY: our own window.
-        let _ = unsafe { ShowWindow(self.window, SW_SHOWNOACTIVATE) };
+        motion::show(self.window);
         Ok(())
     }
 
@@ -246,7 +241,8 @@ impl Overlay {
                 area.bottom - canvas.height - gap
             },
         };
-        present(self.window, &canvas, position)
+        let (position, opacity) = motion::place(position, self.at_top, scale);
+        present(self.window, &canvas, position, opacity)
     }
 
     fn draw_pill(&self, phase: Phase, theme: &Theme, scale: f32) -> Result<Canvas> {
@@ -323,17 +319,12 @@ pub(crate) fn theme() -> &'static Theme {
 }
 
 /// Moves a layered window and gives it new content.
-pub(crate) fn present(window: HWND, canvas: &Canvas, position: POINT) -> Result<()> {
+pub(crate) fn present(window: HWND, canvas: &Canvas, position: POINT, opacity: u8) -> Result<()> {
     let size = SIZE {
         cx: canvas.width,
         cy: canvas.height,
     };
-    let blend = BLENDFUNCTION {
-        BlendOp: AC_SRC_OVER as u8,
-        SourceConstantAlpha: 255,
-        AlphaFormat: AC_SRC_ALPHA as u8,
-        ..Default::default()
-    };
+    let blend = motion::blend(opacity);
     // SAFETY: the canvas outlives the call, which copies its pixels.
     unsafe {
         UpdateLayeredWindow(
