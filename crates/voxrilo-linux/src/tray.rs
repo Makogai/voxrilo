@@ -215,12 +215,13 @@ impl Item {
     #[zbus(property)]
     fn icon_pixmap(&self) -> Vec<Pixmap> {
         let recording = SHARED.lock().recording;
-        let color = match (recording, desktop::has_light_tray()) {
-            (true, _) => crate::overlay::LIVE,
-            (false, true) => Color(0x0017_181A),
-            (false, false) => Color(0x00FF_FFFF),
+        let look = match (recording, desktop::has_light_tray()) {
+            (true, _) => IconLook::Bare(crate::overlay::LIVE),
+            (false, Some(true)) => IconLook::Bare(DARK),
+            (false, Some(false)) => IconLook::Bare(WHITE),
+            (false, None) => IconLook::Tile,
         };
-        [22, 32, 48].map(|size| draw_icon(size, color)).to_vec()
+        [22, 32, 48].map(|size| draw_icon(size, look)).to_vec()
     }
 
     #[zbus(property)]
@@ -254,14 +255,38 @@ impl Item {
     fn scroll(&self, _delta: i32, _orientation: &str) {}
 }
 
+const WHITE: Color = Color(0x00FF_FFFF);
+const DARK: Color = Color(0x0017_181A);
+
+#[derive(Clone, Copy)]
+enum IconLook {
+    Bare(Color),
+    /// White on a dark tile, which can be seen on any panel.
+    Tile,
+}
+
 /// The mark: a text cursor opened into a waveform. Bytes run from alpha to blue.
-fn draw_icon(size: i32, color: Color) -> Pixmap {
-    let unit = size as f32 / 16.0;
+fn draw_icon(size: i32, look: IconLook) -> Pixmap {
     let mut canvas = Canvas::new(size, size);
+    let whole = size as f32;
+    let (color, inset) = match look {
+        IconLook::Bare(color) => (color, 0.0),
+        IconLook::Tile => {
+            let tile = Rect {
+                x: 0.0,
+                y: 0.0,
+                w: whole,
+                h: whole,
+            };
+            canvas.fill(tile, whole * 0.22, DARK, 1.0);
+            (WHITE, whole * 0.14)
+        }
+    };
+    let unit = (whole - 2.0 * inset) / 16.0;
     for (i, height) in [3.0, 8.0, 14.0, 8.0, 3.0].into_iter().enumerate() {
         let bar = Rect {
-            x: (1.0 + i as f32 * 3.0) * unit,
-            y: (16.0 - height) / 2.0 * unit,
+            x: inset + (1.0 + i as f32 * 3.0) * unit,
+            y: inset + (16.0 - height) / 2.0 * unit,
             w: 2.0 * unit,
             h: height * unit,
         };
@@ -270,7 +295,11 @@ fn draw_icon(size: i32, color: Color) -> Pixmap {
     let straight = |p: &u32| {
         // The canvas multiplies colors by alpha, trays do not.
         let alpha = p >> 24;
-        (alpha << 24 | color.0).to_be_bytes()
+        let channel = |shift: u32| {
+            let value = (p >> shift & 0xFF) * 255;
+            value.checked_div(alpha).unwrap_or(0).min(255) as u8
+        };
+        [alpha as u8, channel(16), channel(8), channel(0)]
     };
     let bytes = canvas.pixels().iter().flat_map(straight).collect();
     (size, size, bytes)
@@ -543,10 +572,13 @@ mod tests {
 
     #[test]
     fn the_icon_is_not_multiplied_by_alpha() {
-        let (w, h, bytes) = draw_icon(22, Color(0x00FF_5B2E));
+        let (w, h, bytes) = draw_icon(22, IconLook::Bare(Color(0x00FF_5B2E)));
         assert_eq!(bytes.len() as i32, w * h * 4);
         let pixels = bytes.as_chunks::<4>().0;
         assert!(pixels.iter().any(|p| p[0] == 255));
-        assert!(pixels.iter().all(|p| p[1..] == [0xFF, 0x5B, 0x2E]));
+        // Close to the color, however thin the edge is.
+        let edge = pixels.iter().filter(|p| p[0] > 40);
+        let near = |a: u8, b: u8| a.abs_diff(b) < 8;
+        assert!({ edge }.all(|p| near(p[1], 0xFF) && near(p[2], 0x5B) && near(p[3], 0x2E)));
     }
 }

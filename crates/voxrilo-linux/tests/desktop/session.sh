@@ -13,14 +13,14 @@ if [ -z "${VOXRILO_SESSION:-}" ]; then
         dbus-run-session -- "$0" "$@" || status=$?
     # Services of the session may still be writing.
     rm -rf "$home" 2>/dev/null || true
-    exit $status
+    exit "$status"
 fi
-Xvfb "$DISPLAY" -screen 0 "${SIZE:-1440x900}x24" -dpi "${DPI:-96}" -nolisten tcp >/dev/null 2>&1 &
+Xvfb "$DISPLAY" -screen 0 "${SIZE:-1440x900}x24" -dpi "${DPI:-96}" -nolisten tcp -noreset >/dev/null 2>&1 &
 screen=$!
-trap 'kill $screen 2>/dev/null || true' EXIT
+trap 'kill "$screen" 2>/dev/null || true' EXIT
 for _ in $(seq 100); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.05; done
 echo "Xft.dpi: ${DPI:-96}" | xrdb -merge
-xsetroot -solid "${BACKGROUND:-#6d8299}"
+hsetroot -solid "${BACKGROUND:-#6d8299}" >/dev/null
 xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s "${COMPOSITING:-true}" || true
 xfwm4 >/dev/null 2>&1 &
 if [ -n "${PANEL:-}" ]; then

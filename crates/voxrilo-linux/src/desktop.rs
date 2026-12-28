@@ -39,10 +39,15 @@ pub(crate) fn wants_motion() -> bool {
     !STILL.load(Ordering::Relaxed)
 }
 
-/// Whether the panel with the tray is light. Only Plasma's follows the theme.
-pub(crate) fn has_light_tray() -> bool {
+/// Whether the panel with the tray is light, if that can be known: GNOME's is
+/// always dark and Plasma's follows the theme.
+pub(crate) fn has_light_tray() -> Option<bool> {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-    desktop.contains("KDE") && prefers_light()
+    if desktop.contains("KDE") {
+        Some(prefers_light())
+    } else {
+        desktop.contains("GNOME").then_some(false)
+    }
 }
 
 /// The session bus, shared by everything that only needs quick answers.

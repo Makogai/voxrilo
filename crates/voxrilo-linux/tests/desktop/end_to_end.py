@@ -5,6 +5,7 @@ Runs the tests with these names, or all. See session.sh for the desktop.
 """
 import json
 import os
+import pty
 import re
 import signal
 import subprocess
@@ -91,7 +92,7 @@ class Field:
 
 
 class Voxrilo:
-    def __init__(self, config=CONFIG, recording=SPEECH, folder=None):
+    def __init__(self, config=CONFIG, recording=SPEECH, folder=None, **variables):
         self.folder = folder or WORK / f"voxrilo-{time.monotonic_ns()}"
         (self.folder / "models").mkdir(parents=True, exist_ok=True)
         link = self.folder / "models" / MODEL.name
@@ -103,7 +104,7 @@ class Voxrilo:
         command = [PROGRAM, "--fixture", recording, "--trace", self.trace]
         if folder is None:
             command += ["--data-dir", self.folder]
-        self.process = subprocess.Popen(command)
+        self.process = subprocess.Popen(command, env=dict(os.environ, **variables))
         self.wait_for("ready")
         # The first question to the accessibility bus starts it.
         time.sleep(1)
@@ -131,7 +132,10 @@ class Voxrilo:
     def __enter__(self):
         return self
 
-    def __exit__(self, *_):
+    def __exit__(self, problem, *_):
+        if problem and (folder := os.environ.get("SCREENSHOTS")):
+            name = f"{folder}/failed-{time.monotonic_ns()}.png"
+            subprocess.run(["import", "-window", "root", name])
         self.process.terminate()
         self.process.wait(10)
 
@@ -221,7 +225,8 @@ def test_words_appear_while_speaking():
         app.wait_for("inserted")
         time.sleep(0.3)
         print(f"    {field.text()}")
-        assert field.text().count("ask not what your country") == 1
+        # The Fast model mishears a word when it gets the speech in parts.
+        assert field.text().count("country can do for you") == 1, field.text()
 
 
 def test_second_start_and_toggle():
@@ -244,19 +249,22 @@ def test_settings_by_keyboard():
         subprocess.run([PROGRAM], timeout=5, check=True)
         window = app.window()
         run("xdotool", "windowactivate", "--sync", window)
-        # The fifth page is about text; its first switch is punctuation.
+        # The fifth of nine pages is about text; its first switch is punctuation.
         for _ in range(4):
             press("Down")
         press("space")
-        time.sleep(0.3)
-        for _ in range(12):
+        for _ in range(5):
             press("Tab")
-            press("space")
-            time.sleep(0.2)
-            if "punctuation = false" in (data / "config.toml").read_text(encoding="utf-8"):
-                break
-        else:
-            raise AssertionError("the switch was not reached")
+        press("space")
+        config = data / "config.toml"
+        wait("the switch", lambda: "punctuation = false" in config.read_text("utf-8"), 3)
+        # Three switches further is the box for replacements.
+        for _ in range(3):
+            press("Tab")
+        press("ctrl+End")
+        run("xdotool", "type", "\nnew york = NYC")
+        press("shift+Tab")
+        wait("the replacement", lambda: "NYC" in config.read_text("utf-8"), 3)
         press("Escape")
         time.sleep(0.5)
         assert not window_of(app.process, "^Voxrilo$")
@@ -268,13 +276,18 @@ def test_setup_ends_with_a_first_dictation():
         window = app.window()
         run("xdotool", "windowactivate", "--sync", window)
         time.sleep(0.5)
-        for _ in range(2):
-            click_last_button(window)
-            time.sleep(0.5)
-        press("ctrl+alt+d")
+        click_last_button(window)
+        time.sleep(0.5)
+        # The first model is the one that is there already.
+        click(window, 300, 160)
+        time.sleep(0.5)
+        click_last_button(window)
+        time.sleep(0.5)
+        # Ctrl+Alt+D belongs to this window manager, so this is the next choice.
+        press("ctrl+alt+space")
         app.wait_for("listening")
         time.sleep(4)
-        press("ctrl+alt+d")
+        press("ctrl+alt+space")
         app.wait_for("inserted")
         time.sleep(0.3)
         press("ctrl+a")
@@ -300,6 +313,145 @@ def test_ending_politely():
     app = Voxrilo()
     app.process.send_signal(signal.SIGTERM)
     assert app.process.wait(5) == 0
+
+
+def card(words):
+    """Whether the overlay says this. xdotool does not know its kind of title."""
+    search = ["xdotool", "search", "--onlyvisible", "--class", "voxrilo"]
+    windows = subprocess.run(search, capture_output=True, text=True).stdout.split()
+    titles = [["xprop", "-id", window, "_NET_WM_NAME"] for window in windows]
+    return any(
+        re.search(words, subprocess.run(title, capture_output=True, text=True).stdout)
+        for title in titles
+    )
+
+
+class Portal:
+    """See portal.py."""
+
+    def __init__(self, mode):
+        pipes = dict(stdin=subprocess.PIPE, stdout=(WORK / "portal.txt").open("w"))
+        command = [sys.executable, HERE / "portal.py", mode]
+        self.process = subprocess.Popen(command, text=True, **pipes)
+        wait("the portal", lambda: self.told("ready"))
+
+    def told(self, what):
+        lines = (WORK / "portal.txt").read_text().splitlines()
+        return [entry for entry in map(json.loads, lines) if entry[0] == what]
+
+    def tap(self):
+        for direction in ("down", "up"):
+            self.process.stdin.write(direction + "\n")
+            self.process.stdin.flush()
+            time.sleep(0.05)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.process.kill()
+        self.process.wait()
+
+
+def character(symbol):
+    return chr(symbol - 0x1000000 if symbol >= 0x1000000 else symbol)
+
+
+def test_wayland_types_through_the_portal():
+    data = Path(os.environ["XDG_DATA_HOME"]) / "voxrilo"
+    for remembered in ("", "remember-me"):
+        with Portal("allow") as portal, Voxrilo(folder=data, WAYLAND_DISPLAY="none") as app:
+            wait("the shortcut", lambda: portal.told("shortcut"))
+            assert portal.told("shortcut") == [["shortcut", "CTRL+SHIFT+F11"]]
+            wait("the question", lambda: portal.told("devices"))
+            assert portal.told("devices") == [["devices", 1, remembered]]
+            with Field("gtk3"):
+                portal.tap()
+                app.wait_for("listening")
+                time.sleep(4)
+                portal.tap()
+                app.wait_for("inserted")
+            keys = portal.told("key")
+            text = "".join(character(symbol) for _, symbol, down in keys if down)
+            print(f"    {text}")
+            assert text.count(SPECIAL) == 1, text
+            assert len(keys) == 2 * len(text)
+    assert (data / "typing-permission").stat().st_mode & 0o777 == 0o600
+
+
+def test_wayland_says_what_is_missing():
+    data = Path(os.environ["XDG_DATA_HOME"]) / "voxrilo"
+    for mode in ("refuse", "missing"):
+        with Portal(mode), Voxrilo(folder=data, WAYLAND_DISPLAY="none") as app:
+            wait("a message", lambda: card("not allowed|no shortcuts|does not let"))
+            # Dictation still works, and offers the text instead of losing it.
+            with Field("gtk3") as field:
+                subprocess.run([PROGRAM, "--toggle"], timeout=5, check=True)
+                app.wait_for("listening")
+                time.sleep(4)
+                subprocess.run([PROGRAM, "--toggle"], timeout=5, check=True)
+                wait("the text", lambda: card("And so"))
+                assert field.text() == ""
+
+
+def test_tray_menu():
+    import dbus
+
+    with Voxrilo() as app, Field("gtk3") as field:
+        bus = dbus.SessionBus()
+        name = f"org.kde.StatusNotifierItem-{app.process.pid}-1"
+        wait("the icon", lambda: bus.name_has_owner(name))
+        menu = dbus.Interface(bus.get_object(name, "/MenuBar"), "com.canonical.dbusmenu")
+        start = time.monotonic()
+        menu.AboutToShow(0)
+        _, (_, _, entries) = menu.GetLayout(0, -1, dbus.Array([], signature="s"))
+        print(f"    menu ready in {(time.monotonic() - start) * 1000:.1f} ms")
+        labels = {str(e[1].get("label", "")): int(e[0]) for e in entries}
+        press("Shift_L")
+        menu.Event(labels["Start dictating"], "clicked", dbus.String(""), dbus.UInt32(0))
+        app.wait_for("listening")
+        time.sleep(4)
+        press(SHORTCUT)
+        app.wait_for("inserted")
+        time.sleep(0.3)
+        assert field.text().count(SPECIAL) == 1
+
+
+def answer(command, text, variables):
+    """Runs a command in a terminal and types an answer."""
+    ours, theirs = pty.openpty()
+    with subprocess.Popen(command, env=variables, stdin=theirs, stdout=theirs) as process:
+        os.write(ours, text.encode())
+        assert process.wait(20) == 0
+    os.close(ours)
+    os.close(theirs)
+
+
+def test_install_and_remove():
+    home = WORK / "installed"
+    data = home / ".local/share"
+    variables = dict(HOME=str(home), XDG_DATA_HOME=str(data), XDG_CONFIG_HOME=str(home / ".config"))
+    program = home / ".local/bin/voxrilo"
+    entry = data / "applications/io.github.makogai.Voxrilo.desktop"
+    icon = data / "icons/hicolor/scalable/apps/io.github.makogai.Voxrilo.svg"
+    program.parent.mkdir(parents=True)
+    other = program.with_name("other")
+    other.write_text("of the user")
+    everything = dict(os.environ, **variables)
+    app = Voxrilo(folder=data / "voxrilo", **variables)
+    subprocess.run([PROGRAM], env=everything, timeout=5, check=True)
+    window = app.window()
+    run("xdotool", "windowactivate", "--sync", window)
+    time.sleep(0.3)
+    click(window, 800, 475)
+    wait("the installed copy", lambda: program.exists() and entry.exists() and icon.exists())
+    run("desktop-file-validate", str(entry))
+    assert app.process.wait(10) == 0
+    time.sleep(1)
+    assert subprocess.run([program, "--toggle"], env=everything, timeout=5).returncode == 0
+    answer([program, "--uninstall"], "k\n", everything)
+    assert not any(file.exists() for file in (program, entry, icon))
+    assert other.exists() and (data / "voxrilo/config.toml").exists()
 
 
 def report(steps):
@@ -333,8 +485,6 @@ def main():
         except (AssertionError, subprocess.SubprocessError) as problem:
             failed.append(name)
             print(f"    FAILED: {problem}", flush=True)
-            if folder := os.environ.get("SCREENSHOTS"):
-                subprocess.run(["import", "-window", "root", f"{folder}/failed-{name}.png"])
     print(f"{len(wanted or tests) - len(failed)} passed, {len(failed)} failed")
     sys.exit(bool(failed))
 
