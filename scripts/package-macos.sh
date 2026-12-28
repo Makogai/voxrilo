@@ -23,8 +23,7 @@ strip -x "$app/Contents/MacOS/voxrilo"
 
 cargo run --release --locked -p voxrilo-mac --example icon -- target/Voxrilo.iconset
 iconutil --convert icns --output "$app/Contents/Resources/Voxrilo.icns" target/Voxrilo.iconset
-[ ! -f LICENSE ] || cp LICENSE "$app/Contents/Resources/LICENSE"
-cp third_party/whisper.cpp/LICENSE "$app/Contents/Resources/LICENSE-whisper.cpp"
+python3 scripts/notices.py "$(rustc --print host-tuple)" "$app/Contents/Resources/THIRD-PARTY-NOTICES.txt"
 
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
