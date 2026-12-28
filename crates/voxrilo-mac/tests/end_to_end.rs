@@ -29,8 +29,9 @@ mod field {
     use block2::RcBlock;
     use objc2::{MainThreadMarker, MainThreadOnly, sel};
     use objc2_app_kit::{
-        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSMenu, NSMenuItem,
-        NSSecureTextField, NSTextField, NSWindow, NSWindowStyleMask,
+        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent, NSEventMask,
+        NSEventType, NSMenu, NSMenuItem, NSSecureTextField, NSTextField, NSWindow,
+        NSWindowStyleMask,
     };
     use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSTimer};
     use std::cell::RefCell;
@@ -97,6 +98,20 @@ mod field {
                 written.replace(now);
             }
         });
+        let log = RcBlock::new(|event: std::ptr::NonNull<NSEvent>| {
+            // SAFETY: AppKit passes a valid event.
+            let e = unsafe { event.as_ref() };
+            if e.r#type() == NSEventType::KeyDown {
+                let text = e.characters().map(|t| t.to_string());
+                eprintln!("field got {text:?}, flags {:#x}", e.modifierFlags().0);
+            } else {
+                eprintln!("field got flags {:#x}", e.modifierFlags().0);
+            }
+            event.as_ptr()
+        });
+        let mask = NSEventMask::KeyDown | NSEventMask::FlagsChanged;
+        // SAFETY: the handler returns the event it was given.
+        let _log = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &log) };
         // SAFETY: runs on this thread.
         unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.03, true, &watch) };
         app.run();
@@ -473,13 +488,15 @@ mod driver {
             if look == "light" {
                 part("dictation", || dictation(&start(), &ours));
                 part("focus", || focus(&start(), &ours, &other));
-                part("textedit", || text_edit(&start(), &folder));
                 part("escape", || escape(&start(), &ours));
                 part("menu-shortcut", || shortcut_in_menu(&start(), &ours));
             }
             part("settings", || settings(&start(), look));
             part("setup", || setup(&start(), look));
         }
+        part("textedit", || {
+            text_edit(&Voxrilo::start("textedit", "sounds = false\n"), &folder);
+        });
         part("idle", || {
             ours.focus(0);
             idle();
@@ -495,19 +512,25 @@ mod driver {
 
     fn dictation(app: &Voxrilo, ours: &Fields) {
         ours.clear(0);
-        for round in 1..=3 {
-            app.dictate(ms(4000));
+        let mut found = Vec::new();
+        for round in 1..=4 {
+            if round == 4 {
+                // One press: the pause after the speech ends the dictation.
+                app.shortcut();
+            } else {
+                app.dictate(ms(4000));
+            }
             app.wait_for("inserted", round);
             sleep(ms(400));
-            // The third one replaces everything selected.
-            let expected = if round == 3 { 1 } else { round };
             println!("round {round}: {}", ours.text(0));
-            assert_eq!(times(&ours.text(0)), expected);
-            if round == 2 {
+            found.push(times(&ours.text(0)));
+            if round > 1 {
+                // The next one replaces everything selected.
                 press(&[COMMAND], KEY_A);
             }
         }
         report(&app.steps());
+        assert_eq!(found, [1, 2, 1, 1]);
         passed("text arrives exactly once and replaces the selection");
     }
 
@@ -520,24 +543,20 @@ mod driver {
             .arg(&file)
             .status();
         assert!(open.unwrap().success());
-        let tell = |what: &str| {
-            let script = format!("tell application \"TextEdit\" to {what}");
-            output("/usr/bin/osascript", &["-e", &script])
-        };
-        until("TextEdit", || {
-            tell("get text of document 1")
-                .contains("Before")
-                .then_some(())
-        });
-        sleep(ms(1500));
+        sleep(ms(4000));
         press(&[COMMAND], DOWN);
         app.dictate(ms(4000));
         app.wait_for("inserted", 1);
         sleep(ms(600));
-        let text = tell("get text of document 1");
         picture("textedit", None);
-        tell("close document 1 saving no");
-        tell("quit");
+        press(&[COMMAND], KEY_A);
+        press(&[COMMAND], KEY_C);
+        sleep(ms(400));
+        let text = output("/usr/bin/pbpaste", &[]);
+        let _ = Command::new("/usr/bin/pkill")
+            .args(["-x", "TextEdit"])
+            .status();
+        sleep(ms(500));
         println!("TextEdit: {text}");
         assert!(
             text.starts_with("Before. And") && times(&text) == 1,
