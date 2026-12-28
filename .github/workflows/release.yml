@@ -1,0 +1,39 @@
+# Builds the downloads for all systems. A tag makes a draft release from them;
+# starting it by hand only builds.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  VULKAN: 1.4.370.0
+  VULKAN_SHA256: 05b984f7279c82b5e4cee9db326ade1f759230fa07a37f5f1f486f158f3a4102
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the Vulkan SDK
+        shell: bash
+        run: |
+          curl -sSfLo sdk.exe "https://sdk.lunarg.com/sdk/download/$VULKAN/windows/vulkansdk-windows-X64-$VULKAN.exe"
+          echo "$VULKAN_SHA256  sdk.exe" | sha256sum -c
+          ./sdk.exe --accept-licenses --default-answer --confirm-command install
+          rm sdk.exe
+      - run: sh scripts/fetch-whisper.sh
+        shell: bash
+      - run: cargo build --release --locked
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist/pack
+          cp target/release/voxrilo.exe dist/pack/Voxrilo.exe
+          python scripts/notices.py x86_64-pc-windows-msvc dist/pack/THIRD-PARTY-NOTICES.txt
+          (cd dist/pack && 7z a -mx=9 ../Voxrilo-windows-x64.zip .)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: dist/Voxrilo-windows-x64.zip
+          if-no-files-found: error
