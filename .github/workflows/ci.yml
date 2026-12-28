@@ -17,7 +17,7 @@ jobs:
       - run: cargo test --workspace --no-default-features --locked
       - run: cargo build --release --no-default-features --locked
   portable:
-    # The crates without a user interface. Voxrilo does not run here yet.
+    # The crates without a user interface. linux.yml checks the whole app on Linux.
     strategy:
       matrix:
         os: [macos-15, ubuntu-24.04]

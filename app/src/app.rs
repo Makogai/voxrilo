@@ -143,23 +143,6 @@ enum InsertKind {
     Here,
 }
 
-/// The field, asked for when the recording stops. Apps can take half a second to
-/// answer, and often the text is ready before that.
-struct EarlyCheck {
-    ticket: u64,
-    asked: Instant,
-    reply: Option<Option<Field>>,
-}
-
-/// An answer older than this no longer says where the text would go.
-/// On Linux apps answer within milliseconds, so they are always asked again: the
-/// user may have moved on to a password field.
-const EARLY_CHECK_VALID: Duration = if cfg!(target_os = "linux") {
-    Duration::ZERO
-} else {
-    Duration::from_millis(600)
-};
-
 struct PendingInsert {
     kind: InsertKind,
     text: String,
@@ -209,7 +192,6 @@ struct App {
     origin: Origin,
     origin_ticket: u64,
     pending: Option<PendingInsert>,
-    early: Option<EarlyCheck>,
     last_text: String,
     offered: String,
     wanted_model: &'static Model,
@@ -343,7 +325,6 @@ impl App {
             },
             origin_ticket: 0,
             pending: None,
-            early: None,
             last_text: String::new(),
             offered: String::new(),
             wanted_model: chosen_model(&settings),
@@ -497,11 +478,6 @@ impl App {
                 if let Some(capture) = &self.capture {
                     capture.stop();
                 }
-                self.early = Some(EarlyCheck {
-                    ticket: self.ask_field(),
-                    asked: Instant::now(),
-                    reply: None,
-                });
             }
             Action::DiscardAudio(_) => {
                 self.stop_live();
@@ -887,26 +863,19 @@ impl App {
         } else if let Some(pending) = self.pending.as_mut().filter(|p| p.ticket == ticket) {
             pending.field = Some(field);
             self.try_insert();
-        } else if let Some(early) = self.early.as_mut().filter(|e| e.ticket == ticket) {
-            early.reply = Some(field);
         }
     }
 
     fn start_insert(&mut self, kind: InsertKind, text: String) {
-        let early = self.early.take().filter(|e| {
-            matches!(kind, InsertKind::Session(_)) && e.asked.elapsed() < EARLY_CHECK_VALID
-        });
-        let check = early.unwrap_or_else(|| EarlyCheck {
-            ticket: self.ask_field(),
-            asked: Instant::now(),
-            reply: None,
-        });
+        // Always asked afresh: the user may have moved on to a password field in
+        // the same window since the recording stopped.
+        let ticket = self.ask_field();
         self.pending = Some(PendingInsert {
             kind,
             text,
-            ticket: check.ticket,
-            field: check.reply,
-            asked: check.asked,
+            ticket,
+            field: None,
+            asked: Instant::now(),
         });
         self.window.start_timer(TIMER_INSERT, 15);
         self.try_insert();
