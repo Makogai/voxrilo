@@ -8,7 +8,8 @@ use crate::{
 };
 use block2::RcBlock;
 use objc2::{
-    AllocAnyThread, MainThreadMarker, MainThreadOnly, rc::Retained, runtime::AnyObject, sel,
+    AllocAnyThread, MainThreadMarker, MainThreadOnly, Message, rc::Retained, runtime::AnyObject,
+    sel,
 };
 use objc2_app_kit::{
     NSColor, NSControlStateValueOff, NSControlStateValueOn, NSEventMask, NSFont,

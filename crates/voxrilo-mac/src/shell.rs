@@ -7,7 +7,7 @@
 use crate::{Error, Result, main_thread};
 use block2::RcBlock;
 use objc2::{
-    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    MainThreadMarker, MainThreadOnly, define_class, msg_send,
     rc::{Retained, autoreleasepool},
     runtime::{AnyObject, ProtocolObject},
     sel,

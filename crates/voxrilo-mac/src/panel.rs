@@ -273,13 +273,13 @@ define_class!(
         #[unsafe(method(mouseEntered:))]
         fn mouse_entered(&self, _event: &NSEvent) {
             self.ivars().pointed.set(true);
-            self.setNeedsDisplay(true);
+            self.redraw();
         }
 
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _event: &NSEvent) {
             self.ivars().pointed.set(false);
-            self.setNeedsDisplay(true);
+            self.redraw();
         }
     }
 );
@@ -322,6 +322,12 @@ impl Button {
         this
     }
 
+    fn redraw(&self) {
+        // NSButton has an older method with the same name.
+        let view: &NSView = self;
+        view.setNeedsDisplay(true);
+    }
+
     fn update(&self, widget: &Widget, backdrop: Color) {
         let state = self.ivars();
         if let Kind::Button { name, look, .. } = &widget.kind {
@@ -341,7 +347,7 @@ impl Button {
         if *state.kind.borrow() != widget.kind || state.backdrop.get() != backdrop {
             state.kind.replace(widget.kind.clone());
             state.backdrop.set(backdrop);
-            self.setNeedsDisplay(true);
+            self.redraw();
         }
     }
 }
@@ -575,7 +581,7 @@ impl Panel {
                     button.setFrame(r.native());
                     button.update(widget, backdrop(widgets, widget.rect));
                     // Colors may have changed too.
-                    button.setNeedsDisplay(true);
+                    button.redraw();
                 }
                 Control::Text { text, .. } => {
                     text.setTextColor(Some(&palette().ink.native(1.0)));
