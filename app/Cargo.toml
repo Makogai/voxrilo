@@ -1,0 +1,26 @@
+[package]
+name = "voxrilo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["gpu"]
+# Recognition on a graphics card. Building it needs the Vulkan SDK.
+gpu = ["voxrilo-asr/gpu"]
+
+[dependencies]
+voxrilo-core.workspace = true
+voxrilo-audio.workspace = true
+voxrilo-asr.workspace = true
+
+# Every platform crate offers the same interface under the same name.
+[target.'cfg(windows)'.dependencies]
+platform = { package = "voxrilo-win", path = "../crates/voxrilo-win" }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading"] }

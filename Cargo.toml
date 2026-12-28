@@ -1,0 +1,32 @@
+[workspace]
+resolver = "3"
+members = ["crates/voxrilo-core", "crates/voxrilo-audio", "crates/voxrilo-asr", "crates/voxrilo-win", "app"]
+
+[workspace.package]
+version = "0.5.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[workspace.dependencies]
+voxrilo-core = { path = "crates/voxrilo-core" }
+voxrilo-audio = { path = "crates/voxrilo-audio" }
+voxrilo-asr = { path = "crates/voxrilo-asr", default-features = false }
+serde = { version = "1.0.230", features = ["derive"] }
+toml = "1.2.3"
+cpal = "0.18.2"
+rtrb = "0.4.1"
+sha2 = "0.11.3"
+ureq = { version = "3.6.1", default-features = false, features = ["native-tls"] }
+cmake = "0.1.58"
+cc = "1"
+# Same version as cpal uses, so that only one copy is built.
+windows = "0.62.2"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
