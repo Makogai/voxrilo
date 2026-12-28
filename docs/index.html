@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Voxrilo: your voice, anywhere</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Press a shortcut, speak, and the text appears at your cursor, in any app. Voxrilo recognizes speech on your own computer. Free for Windows and Linux, soon for macOS.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; font-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta property="og:title" content="Voxrilo">
+<meta property="og:description" content="Press a shortcut, speak, and the text appears at your cursor. In any app, on your own computer.">
+<meta property="og:image" content="https://makogai.github.io/voxrilo/assets/social.png">
+<meta property="og:url" content="https://makogai.github.io/voxrilo/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://makogai.github.io/voxrilo/">
+<link rel="icon" href="assets/mark.svg">
+<link rel="preload" href="assets/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="hero">
+  <nav aria-label="Main">
+    <a class="brand" href="./"><img src="assets/mark.svg" alt="" width="32" height="32">Voxrilo</a>
+    <a class="wide" href="#how">How it works</a>
+    <a class="wide" href="#models">Speed</a>
+    <a class="wide" href="#privacy">Privacy</a>
+    <a href="https://github.com/Makogai/voxrilo">GitHub</a>
+  </nav>
+  <div class="pitch">
+    <h1>Your voice. Anywhere.</h1>
+    <p>Press a shortcut, speak, and the text appears at your cursor. In any app, recognized on your own computer.</p>
+    <div class="get">
+      <a class="button" id="get" href="#download">Download</a>
+      <a class="other" href="#download">All downloads</a>
+    </div>
+  </div>
+  <div class="stage" role="img" aria-label="Demonstration: someone presses the shortcut and speaks, a small indicator listens, and the sentence appears in a message.">
+    <div class="window" aria-hidden="true">
+      <div class="bar"><i></i><i></i><i></i><span>New message</span></div>
+      <div class="to">To <b>Ana</b></div>
+      <p class="text"><span id="words">Can you move the review to Thursday? I need one more day for the numbers.</span><i class="caret"></i></p>
+    </div>
+    <div class="keys" id="keys" aria-hidden="true"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>D</kbd></div>
+    <div class="pill" id="pill" aria-hidden="true"><span class="bars" id="bars"></span><b id="label">0:03</b></div>
+  </div>
+</header>
+
+<main id="main">
+<section id="how" class="how">
+  <h2>One press is enough</h2>
+  <ol>
+    <li><div class="pic"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>D</kbd></div><h3>Tap the shortcut</h3><p>Or hold it while you talk. You can change it to whatever suits your hands.</p></li>
+    <li><div class="pic"><span class="pill still live"><span class="bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><b>0:04</b></span></div><h3>Say it</h3><p>A small indicator shows that the microphone is on. It never takes the focus from your app.</p></li>
+    <li><div class="pic"><span class="field">See you at nine.<i class="caret"></i></span></div><h3>Stop talking</h3><p>Voxrilo notices, and your words are typed where the cursor is.</p></li>
+  </ol>
+</section>
+
+<section class="settings">
+  <div>
+    <h2>Set up the way you work</h2>
+    <p>The defaults are the precise choice. Everything else is a click away.</p>
+    <ul>
+      <li><b>100 languages</b>, or automatic detection</li>
+      <li><b>Words as you speak</b>, or the whole sentence at the end</li>
+      <li><b>Your own replacements</b>, so “get hub” becomes GitHub</li>
+      <li><b>Three speech models</b>, on the processor or the graphics card</li>
+      <li><b>Light and dark</b>, soft start and stop sounds, full keyboard use</li>
+    </ul>
+  </div>
+  <picture>
+    <source srcset="assets/recognition-dark.png" media="(prefers-color-scheme: dark)">
+    <img src="assets/recognition-light.png" alt="The Recognition page of the settings, with the Fast, Balanced and Accurate models" width="920" height="691" loading="lazy">
+  </picture>
+</section>
+
+<section id="models" class="models">
+  <h2>Fast enough to forget about</h2>
+  <p>Time to recognize a spoken sentence of 4 to 17 seconds. Shorter is better.</p>
+  <table>
+    <thead><tr><th scope="col">Model</th><th scope="col">Time</th><th scope="col">Words wrong</th><th scope="col">Download</th></tr></thead>
+    <tbody>
+      <tr class="best"><th scope="row">Accurate<small>on a graphics card</small></th><td><span class="meter w1"></span>0.09 s</td><td>4%</td><td>875 MB</td></tr>
+      <tr><th scope="row">Balanced<small>on a graphics card</small></th><td><span class="meter w1"></span>0.09 s</td><td>9%</td><td>265 MB</td></tr>
+      <tr><th scope="row">Fast<small>on the processor</small></th><td><span class="meter w2"></span>0.32 s</td><td>14%</td><td>60 MB</td></tr>
+      <tr><th scope="row">Balanced<small>on the processor</small></th><td><span class="meter w3"></span>0.78 s</td><td>9%</td><td>265 MB</td></tr>
+    </tbody>
+  </table>
+  <p class="note">Typical time for 12 English sentences on one Windows computer with a Ryzen 5 8400F and an RTX 4080. Other languages differ: in Serbian, Accurate got 17% of words wrong and Balanced 36%. <a href="https://github.com/Makogai/voxrilo/blob/main/docs/PERFORMANCE.md">All measurements</a></p>
+</section>
+
+<section id="privacy" class="privacy">
+  <div>
+    <h2>What you say stays with you</h2>
+    <ul>
+      <li><h3>No cloud</h3><p>Speech is recognized on your computer. The only download is the speech model you choose.</p></li>
+      <li><h3>Nothing kept</h3><p>Audio and text are never written to disk or to a log. There is no account and no tracking.</p></li>
+      <li><h3>Careful typing</h3><p>Password fields are refused. If you switch windows, your text waits on a card instead of landing in the wrong place.</p></li>
+      <li><h3>Microphone off</h3><p>It is open only while the indicator is on the screen, or while you test it in the settings.</p></li>
+    </ul>
+  </div>
+</section>
+
+<section id="download" class="download">
+  <h2>Download Voxrilo 0.5</h2>
+  <p>Free. The first start guides you through the microphone, the speech model and a first try.</p>
+  <ul>
+    <li id="windows"><h3>Windows</h3><p>Windows 11, 64-bit. Uses a dedicated graphics card if there is one.</p><a class="button" href="https://github.com/Makogai/voxrilo/releases/latest/download/Voxrilo-windows-x64.zip">Download</a>
+      <details><summary>First start</summary><p>Unpack it and start Voxrilo. Windows may warn that the publisher is unknown, because the program is not signed yet: choose More info, then Run anyway.</p></details></li>
+    <li id="linux"><h3>Linux</h3><p>Ubuntu 22.04, Debian 12 or newer, 64-bit. Best on X11; Wayland support is new.</p><a class="button" href="https://github.com/Makogai/voxrilo/releases/latest/download/Voxrilo-linux-x86_64.AppImage">Download</a>
+      <details><summary>First start</summary><p>Allow the file to run (Properties, or <code>chmod +x</code>) and start it. On Wayland your desktop asks whether Voxrilo may use a shortcut and type. There is also a <a href="https://github.com/Makogai/voxrilo/releases/latest">.deb and a .tar.gz</a>.</p></details></li>
+    <li id="macos" class="soon"><h3>macOS</h3><p>For Apple silicon. It is being tested now.</p><span class="button">Coming soon</span></li>
+  </ul>
+</section>
+</main>
+
+<footer>
+  <span>Voxrilo 0.5</span>
+  <a href="https://github.com/Makogai/voxrilo">Source code</a>
+  <a href="https://github.com/Makogai/voxrilo/issues">Report a problem</a>
+  <a href="https://github.com/Makogai/voxrilo/blob/main/docs/SECURITY.md">Security</a>
+</footer>
+</body>
+</html>

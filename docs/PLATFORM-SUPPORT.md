@@ -2,18 +2,39 @@
 
 | Platform | State |
 |---|---|
-| Windows 11 x64, processor with AVX2 | Works. Tested on one computer. |
-| Dedicated graphics card over Vulkan | Works on an NVIDIA RTX 4080. AMD and Intel cards not tested. |
-| Integrated graphics, or no card | Uses the processor |
-| Windows 10 x64 | Not tested |
-| Windows on Arm, processors without AVX2 | Not supported |
-| macOS, Linux | Not started. `voxrilo-core` is portable; the shell and text insertion are not written. |
+| Windows 11, x64 | Works. Tested on one computer. |
+| Windows 10, x64 | Not tested |
+| Linux on X11, x86-64 | Works. Tested automatically on a small Xfce desktop, not yet with GNOME or KDE. |
+| Linux on Wayland, x86-64 | Written, but tested only against a stand-in for the desktop's permission service. Expect rough edges. |
+| macOS on Apple silicon | Coming soon. Written, in testing. |
 
-## Known limits on Windows
+| Hardware | State |
+|---|---|
+| Processor, x64 | Needs AVX2, which nearly every PC since 2015 has |
+| Dedicated graphics card, over Vulkan | Works on an NVIDIA RTX 4080 with Windows. AMD, Intel and Linux not tested. |
+| Integrated graphics, or no card | Uses the processor |
+
+## On every system
+
+- Apps that do not describe their text field are refused unless "When a field can't be
+  checked" is changed, because a password field could not be recognized. The text is
+  offered on a card.
+- While typing along, words are never corrected afterwards.
+
+## Windows
 
 - Apps that run as administrator cannot be typed into. The text is offered for copying.
-- Apps that do not describe their text field are refused unless
-  `type_into_unverified_fields` is on, because a password field could not be recognized.
 - Typed so far: a standard Windows text field, by the end-to-end tests.
-- While typing along, words are never corrected afterwards.
 - The buttons on the message card work with the mouse only.
+
+## Linux
+
+- Needs glibc 2.35 or newer, as in Ubuntu 22.04 or Debian 12.
+- Typed so far: GTK 3, GTK 4 and Qt 5 fields, by the end-to-end tests.
+- On Wayland the desktop asks whether Voxrilo may use a shortcut and type. Without the
+  portals for that, bind a key to `voxrilo --toggle` in your desktop settings; the text is
+  then offered for copying.
+- The tray icon needs a desktop that shows such icons. GNOME needs an extension for it.
+  Starting Voxrilo again opens the settings.
+- Screen readers cannot read the settings window yet.
+- Not tested: a real microphone, audible sounds, sleep, dead keys, Flatpak and Snap apps.
