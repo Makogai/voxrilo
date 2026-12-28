@@ -341,6 +341,8 @@ fn run(
     // Close the device before the CPU-heavy part starts.
     drop(running);
     resampler.finish(&mut samples);
+    // The last piece can be long if this thread had to wait for its turn.
+    samples.truncate(limit_samples);
     let mut samples = samples.split_off(segment.min(samples.len()));
     if !speech::contains_speech(&samples[skip.saturating_sub(segment).min(samples.len())..]) {
         samples.clear();
@@ -517,7 +519,7 @@ mod tests {
         let Some(AudioEvent::Finished(recording)) = rest.last() else {
             panic!("{rest:?}")
         };
-        assert!(recording.samples.len() <= 17_600);
+        assert!(recording.samples.len() <= 16_000);
     }
 
     #[test]
