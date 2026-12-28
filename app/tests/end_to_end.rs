@@ -206,6 +206,12 @@ fn press(keys: &[VIRTUAL_KEY]) {
 
 const SHORTCUT: [VIRTUAL_KEY; 3] = [VK_CONTROL, VK_SHIFT, VK_F11];
 
+/// The program to test: this build, or a downloaded one named by `VOXRILO_EXE`.
+fn program() -> PathBuf {
+    std::env::var_os("VOXRILO_EXE")
+        .map_or_else(|| env!("CARGO_BIN_EXE_voxrilo").into(), PathBuf::from)
+}
+
 struct Voxrilo {
     process: Child,
     folder: PathBuf,
@@ -237,7 +243,7 @@ impl Voxrilo {
             format!("model = \"{model}\"\n{config}{quiet}{more}"),
         )
         .unwrap();
-        let process = Command::new(env!("CARGO_BIN_EXE_voxrilo"))
+        let process = Command::new(program())
             .arg("--data-dir")
             .arg(&folder)
             .arg("--fixture")
