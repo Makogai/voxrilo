@@ -1,7 +1,7 @@
 name: Linux
 on:
   push:
-    branches: [main, linux, macos]
+    branches: [main, linux]
 permissions:
   contents: read
 concurrency:

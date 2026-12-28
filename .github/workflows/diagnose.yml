@@ -1,0 +1,37 @@
+name: Diagnose
+on:
+  push:
+    branches: [macos]
+permissions:
+  contents: read
+jobs:
+  metal:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sh scripts/fetch-whisper.sh
+      - run: |
+          curl -fsSLO https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin
+          echo "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898  ggml-base-q5_1.bin" | shasum -a 256 -c
+      - run: cargo build --release -p voxrilo-asr --example diagnose --locked
+      - run: |
+          wav=third_party/whisper.cpp/samples/jfk.wav
+          cache=$(getconf DARWIN_USER_CACHE_DIR)
+          target/release/examples/diagnose ggml-base-q5_1.bin $wav cpu
+          for i in 1 2 3 4 5 6; do
+            echo "== fresh $i"
+            find "$cache" -maxdepth 2 -name "com.apple.metal*" -exec rm -rf {} + 2>/dev/null || true
+            cp target/release/examples/diagnose ./diagnose-$i
+            [ $i -gt 3 ] && { yes > /dev/null & yes > /dev/null & }
+            ./diagnose-$i ggml-base-q5_1.bin $wav gpu
+            pkill -x yes || true
+          done
+          for off in CONCURRENCY FUSION; do
+            echo "== without $off"
+            cp target/release/examples/diagnose ./diagnose-$off
+            env GGML_METAL_${off}_DISABLE=1 ./diagnose-$off ggml-base-q5_1.bin $wav gpu
+          done
