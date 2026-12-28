@@ -339,12 +339,18 @@ mod driver {
     }
 
     struct Voxrilo {
-        process: Child,
+        process: u32,
         folder: PathBuf,
     }
 
     impl Voxrilo {
         fn start(name: &str, more: &str) -> Self {
+            Self::launch(name, more, false)
+        }
+
+        /// `by_itself` starts it as Finder does. Otherwise it is part of the
+        /// terminal, and has the permissions of the terminal.
+        fn launch(name: &str, more: &str, by_itself: bool) -> Self {
             let folder =
                 std::env::temp_dir().join(format!("voxrilo-e2e-{}-{name}", std::process::id()));
             fs::create_dir_all(folder.join("models")).unwrap();
@@ -353,17 +359,35 @@ mod driver {
             let config = "model = \"fast\"\nlanguage = \"en\"\ntrailing_space = false\n";
             fs::write(folder.join("config.toml"), format!("{config}{more}")).unwrap();
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-            let process = Command::new(root.join("dist/Voxrilo.app/Contents/MacOS/voxrilo"))
+            let root = root.canonicalize().unwrap();
+            let bundle = root.join("dist/Voxrilo.app");
+            assert!(bundle.exists(), "run scripts/package-macos.sh first");
+            let program = bundle.join("Contents/MacOS/voxrilo");
+            let mut command = if by_itself {
+                let mut open = Command::new("/usr/bin/open");
+                open.arg("-n").arg(&bundle).arg("--args");
+                open
+            } else {
+                Command::new(&program)
+            };
+            command
                 .arg("--data-dir")
                 .arg(&folder)
                 .arg("--fixture")
                 .arg(root.join("third_party/whisper.cpp/samples/jfk.wav"))
                 .arg("--trace")
-                .arg(folder.join("trace.txt"))
-                .spawn()
-                .expect("run scripts/package-macos.sh first");
-            let app = Self { process, folder };
+                .arg(folder.join("trace.txt"));
+            let child = command.spawn().unwrap();
+            let mut app = Self {
+                process: child.id(),
+                folder,
+            };
             app.wait_for("ready", 1);
+            if by_itself {
+                let wanted = app.folder.to_string_lossy().into_owned();
+                let found = output("/usr/bin/pgrep", &["-f", &wanted]);
+                app.process = found.lines().next().unwrap().parse().unwrap();
+            }
             sleep(ms(500));
             app
         }
@@ -402,9 +426,7 @@ mod driver {
         }
 
         fn window(&self, layer: i64) -> Option<Window> {
-            windows(self.process.id())
-                .into_iter()
-                .find(|w| w.layer == layer)
+            windows(self.process).into_iter().find(|w| w.layer == layer)
         }
 
         fn open_settings(&self) -> Window {
@@ -442,8 +464,9 @@ mod driver {
 
     impl Drop for Voxrilo {
         fn drop(&mut self) {
-            let _ = self.process.kill();
-            let _ = self.process.wait();
+            let id = self.process.to_string();
+            let _ = Command::new("/bin/kill").args(["-9", &id]).status();
+            sleep(ms(300));
             let _ = fs::remove_dir_all(&self.folder);
         }
     }
@@ -491,11 +514,23 @@ mod driver {
                 part("escape", || escape(&start(), &ours));
                 part("menu-shortcut", || shortcut_in_menu(&start(), &ours));
             }
+            part("permission", || permission(&ours, look));
             part("settings", || settings(&start(), look));
             part("setup", || setup(&start(), look));
         }
         part("textedit", || {
             text_edit(&Voxrilo::start("textedit", "sounds = false\n"), &folder);
+        });
+        part("processor", || {
+            let app = Voxrilo::start("processor", "sounds = false\ngraphics_card = false\n");
+            ours.clear(0);
+            for round in 1..=3 {
+                app.dictate(ms(4000));
+                app.wait_for("inserted", round);
+            }
+            println!("on the processor:");
+            report(&app.steps());
+            passed("recognition without the graphics chip");
         });
         part("idle", || {
             ours.focus(0);
@@ -543,7 +578,14 @@ mod driver {
             .arg(&file)
             .status();
         assert!(open.unwrap().success());
-        sleep(ms(4000));
+        let window = until("TextEdit", || {
+            let id = output("/usr/bin/pgrep", &["-x", "TextEdit"]).parse().ok()?;
+            windows(id).into_iter().find(|w| w.layer == 0)
+        });
+        sleep(ms(1500));
+        let area = window.area;
+        click(area.origin.x + 200.0, area.origin.y + 200.0);
+        sleep(ms(500));
         press(&[COMMAND], DOWN);
         app.dictate(ms(4000));
         app.wait_for("inserted", 1);
@@ -562,6 +604,8 @@ mod driver {
             text.starts_with("Before. And") && times(&text) == 1,
             "{text}"
         );
+        println!("a later start of the program:");
+        report(&app.steps());
         passed("dictation into TextEdit");
     }
 
@@ -623,6 +667,36 @@ mod driver {
         picture(&format!("card-password-{look}"), None);
         assert_eq!((ours.text(2), app.count("recognized")), (String::new(), 0));
         passed("a password field is refused");
+    }
+
+    /// Without the permission to type, Voxrilo says so and still hands over
+    /// the text.
+    fn permission(ours: &Fields, look: &str) {
+        let config = format!("sounds = false\ntheme = \"{look}\"\n");
+        let app = Voxrilo::launch("permission", &config, true);
+        ours.clear(0);
+        app.shortcut();
+        sleep(ms(1000));
+        picture(&format!("permission-card-{look}"), None);
+        assert_eq!(app.count("listening"), 0, "listens without saying so first");
+        app.dictate(ms(4000));
+        app.wait_for("not-inserted", 1);
+        sleep(ms(500));
+        picture(&format!("permission-text-{look}"), None);
+        assert_eq!(ours.text(0), "");
+        let window = app.open_settings();
+        let (left, top) = (window.area.origin.x, window.area.origin.y);
+        click(left + 100.0, top + 28.0 + 64.0 + 44.0 * 6.0 + 21.0);
+        sleep(ms(300));
+        picture(&format!("permission-privacy-{look}"), Some(window.id));
+        click(left + 100.0, top + 28.0 + 64.0 + 44.0 * 7.0 + 21.0);
+        sleep(ms(300));
+        let row = top + 28.0 + 108.0 + 3.0 * 66.0 + 33.0;
+        click(left + window.area.size.width - 40.0 - 75.0, row);
+        sleep(ms(700));
+        let setup = app.window(0).unwrap();
+        picture(&format!("permission-setup-{look}"), Some(setup.id));
+        passed("without the permission to type, the text comes on a card");
     }
 
     fn shortcut_in_menu(app: &Voxrilo, ours: &Fields) {
@@ -687,7 +761,7 @@ mod driver {
         let script = format!(
             "tell application \"System Events\" to get title of every button of window 1 of \
              (first process whose unix id is {})",
-            app.process.id()
+            app.process
         );
         let names = output("/usr/bin/osascript", &["-e", &script]);
         println!("buttons for VoiceOver: {names}");
@@ -736,7 +810,7 @@ mod driver {
     /// Memory and processor use after a dictation, with the model unloaded.
     fn idle() {
         let app = Voxrilo::start("idle", "sounds = false\nkeep_model_seconds = 0\n");
-        let id = app.process.id().to_string();
+        let id = app.process.to_string();
         let memory = || output("/usr/bin/footprint", &["-p", &id]);
         let line = |text: String| {
             let found = text
