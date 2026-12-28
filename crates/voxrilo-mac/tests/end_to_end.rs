@@ -1,0 +1,680 @@
+//! Runs the packaged app with recorded speech against real text fields in other
+//! processes, using the keyboard and mouse like a person.
+//!
+//! It takes over the desktop for a few minutes, so it only runs on request:
+//!
+//!     sh scripts/package-macos.sh
+//!     cargo test -p voxrilo-mac --test end_to_end -- --ignored
+//!
+//! VOXRILO_MODEL names the file of the Fast model, SCREENSHOTS a folder for
+//! pictures. The terminal needs the Accessibility permission, and for pictures
+//! the Screen Recording permission.
+
+#[cfg(not(target_os = "macos"))]
+fn main() {}
+
+#[cfg(target_os = "macos")]
+fn main() {
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        Some("--field") => field::run(args.collect()),
+        Some("--ignored") => driver::run(),
+        _ => println!("end_to_end: takes over the desktop, runs with --ignored only"),
+    }
+}
+
+/// A small app with real text fields, which keeps their content in a file.
+#[cfg(target_os = "macos")]
+mod field {
+    use block2::RcBlock;
+    use objc2::{MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::{
+        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSSecureTextField,
+        NSTextField, NSWindow, NSWindowStyleMask,
+    };
+    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSTimer};
+    use std::cell::RefCell;
+
+    pub fn run(args: Vec<String>) {
+        let [file, title, x, y] = args.try_into().expect("file, title, x and y");
+        let mtm = MainThreadMarker::new().unwrap();
+        let app = NSApplication::sharedApplication(mtm);
+        app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+        let at = NSPoint::new(x.parse().unwrap(), y.parse().unwrap());
+        // SAFETY: kept until the process ends.
+        let window = unsafe {
+            let window = NSWindow::initWithContentRect_styleMask_backing_defer(
+                NSWindow::alloc(mtm),
+                NSRect::new(at, NSSize::new(super::driver::FIELD_WIDTH, 150.0)),
+                NSWindowStyleMask::Titled,
+                NSBackingStoreType::Buffered,
+                false,
+            );
+            window.setReleasedWhenClosed(false);
+            window
+        };
+        window.setTitle(&NSString::from_str(&title));
+        let area = |i: f64| {
+            NSRect::new(
+                NSPoint::new(20.0, 110.0 - 45.0 * i),
+                NSSize::new(super::driver::FIELD_WIDTH - 40.0, 24.0),
+            )
+        };
+        let fields = [
+            NSTextField::initWithFrame(NSTextField::alloc(mtm), area(0.0)),
+            NSTextField::initWithFrame(NSTextField::alloc(mtm), area(1.0)),
+            objc2::rc::Retained::into_super(NSSecureTextField::initWithFrame(
+                NSSecureTextField::alloc(mtm),
+                area(2.0),
+            )),
+        ];
+        let content = window.contentView().unwrap();
+        for field in &fields {
+            content.addSubview(field);
+        }
+        window.makeKeyAndOrderFront(None);
+        let written = RefCell::new(String::from("nothing yet"));
+        let watch = RcBlock::new(move |_: std::ptr::NonNull<NSTimer>| {
+            let now: String = fields
+                .iter()
+                .map(|f| format!("{}\n", f.stringValue()))
+                .collect();
+            if *written.borrow() != now {
+                std::fs::write(&file, &now).unwrap();
+                written.replace(now);
+            }
+        });
+        // SAFETY: runs on this thread.
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.03, true, &watch) };
+        app.run();
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod driver {
+    use objc2_core_foundation::{
+        CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGPoint, CGRect,
+    };
+    use objc2_core_graphics::*;
+    use objc2_foundation::{NSDistributedNotificationCenter, NSString};
+    use std::{
+        cell::Cell,
+        fs,
+        path::{Path, PathBuf},
+        process::{Child, Command},
+        thread::sleep,
+        time::{Duration, Instant},
+    };
+
+    pub const FIELD_WIDTH: f64 = 420.0;
+    const LIMIT: Duration = Duration::from_secs(30);
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    fn until<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
+        let end = Instant::now() + LIMIT;
+        loop {
+            if let Some(value) = ready() {
+                return value;
+            }
+            if Instant::now() > end {
+                picture("failed", None);
+                panic!("waited too long for {what}");
+            }
+            sleep(ms(5));
+        }
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    struct Window {
+        id: i64,
+        layer: i64,
+        area: CGRect,
+    }
+
+    /// Windows of a process on the screen, front to back.
+    fn windows(process: u32) -> Vec<Window> {
+        let options = CGWindowListOption::OptionOnScreenOnly;
+        let list = CGWindowListCopyWindowInfo(options, 0).expect("needs a desktop session");
+        // SAFETY: the documented content is dictionaries with string keys.
+        let list: CFRetained<CFArray<CFDictionary<CFString, CFType>>> =
+            unsafe { CFRetained::cast_unchecked(list) };
+        // SAFETY: constants of the framework.
+        let (owner, layer, id, bounds) = unsafe {
+            (
+                kCGWindowOwnerPID,
+                kCGWindowLayer,
+                kCGWindowNumber,
+                kCGWindowBounds,
+            )
+        };
+        list.iter()
+            .filter_map(|w| {
+                let number = |key: &CFString| w.get(key)?.downcast::<CFNumber>().ok()?.as_i64();
+                if number(owner)? != i64::from(process) {
+                    return None;
+                }
+                let bounds = w.get(bounds)?.downcast::<CFDictionary>().ok()?;
+                let mut area = CGRect::ZERO;
+                // SAFETY: a dictionary in the documented form, and a valid pointer.
+                unsafe { CGRectMakeWithDictionaryRepresentation(Some(&bounds), &mut area) };
+                Some(Window {
+                    id: number(id)?,
+                    layer: number(layer)?,
+                    area,
+                })
+            })
+            .collect()
+    }
+
+    const CONTROL: (u16, CGEventFlags) = (59, CGEventFlags::MaskControl);
+    const OPTION: (u16, CGEventFlags) = (58, CGEventFlags::MaskAlternate);
+    const COMMAND: (u16, CGEventFlags) = (55, CGEventFlags::MaskCommand);
+    const KEY_A: u16 = 0;
+    const KEY_C: u16 = 8;
+    const KEY_D: u16 = 2;
+    const TAB: u16 = 48;
+    const ESCAPE: u16 = 53;
+    const DOWN: u16 = 125;
+    const RIGHT: u16 = 124;
+
+    fn key(code: u16, down: bool, flags: CGEventFlags) {
+        let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState);
+        let event = CGEvent::new_keyboard_event(source.as_deref(), code, down).unwrap();
+        CGEvent::set_flags(Some(&event), flags);
+        CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
+        sleep(ms(8));
+    }
+
+    fn press(modifiers: &[(u16, CGEventFlags)], code: u16) {
+        let mut flags = CGEventFlags::empty();
+        for (key_code, flag) in modifiers {
+            flags |= *flag;
+            key(*key_code, true, flags);
+        }
+        key(code, true, flags);
+        sleep(ms(40));
+        key(code, false, flags);
+        for (key_code, flag) in modifiers.iter().rev() {
+            flags.remove(*flag);
+            key(*key_code, false, flags);
+        }
+    }
+
+    fn mouse(kind: CGEventType, x: f64, y: f64) {
+        let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState);
+        let at = CGPoint { x, y };
+        let event = CGEvent::new_mouse_event(source.as_deref(), kind, at, CGMouseButton::Left);
+        CGEvent::post(CGEventTapLocation::HIDEventTap, event.as_deref());
+        sleep(ms(15));
+    }
+
+    fn click(x: f64, y: f64) {
+        mouse(CGEventType::MouseMoved, x, y);
+        mouse(CGEventType::LeftMouseDown, x, y);
+        mouse(CGEventType::LeftMouseUp, x, y);
+    }
+
+    /// Takes a picture of the screen or of one window, if pictures are wanted.
+    fn picture(name: &str, window: Option<i64>) {
+        let Some(folder) = std::env::var_os("SCREENSHOTS").map(PathBuf::from) else {
+            return;
+        };
+        fs::create_dir_all(&folder).unwrap();
+        let mut command = Command::new("/usr/sbin/screencapture");
+        command.arg("-x");
+        if let Some(id) = window {
+            command.arg("-o").arg(format!("-l{id}"));
+        }
+        command.arg(folder.join(format!("{name}.png")));
+        assert!(command.status().unwrap().success(), "no picture of {name}");
+    }
+
+    fn output(program: &str, args: &[&str]) -> String {
+        let output = Command::new(program).args(args).output().unwrap();
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    struct Fields {
+        process: Child,
+        file: PathBuf,
+    }
+
+    impl Fields {
+        fn open(folder: &Path, title: &str, x: f64, y: f64) -> Self {
+            let file = folder.join(format!("{title}.txt"));
+            let process = Command::new(std::env::current_exe().unwrap())
+                .arg("--field")
+                .args([
+                    &file.to_string_lossy(),
+                    title,
+                    &x.to_string(),
+                    &y.to_string(),
+                ])
+                .spawn()
+                .unwrap();
+            let fields = Self { process, file };
+            until("the test fields", || fields.file.exists().then_some(()));
+            until("their window", || fields.window());
+            fields
+        }
+
+        fn window(&self) -> Option<Window> {
+            windows(self.process.id())
+                .into_iter()
+                .find(|w| w.layer == 0)
+        }
+
+        /// Clicks into field 0, 1 or 2 (the password field).
+        fn focus(&self, index: usize) {
+            let area = self.window().unwrap().area;
+            let bottom = area.origin.y + area.size.height;
+            let y = bottom - (110.0 - 45.0 * index as f64) - 12.0;
+            click(area.origin.x + FIELD_WIDTH - 60.0, y);
+            sleep(ms(400));
+        }
+
+        fn text(&self, index: usize) -> String {
+            let all = fs::read_to_string(&self.file).unwrap();
+            all.lines().nth(index).unwrap_or_default().to_owned()
+        }
+    }
+
+    impl Drop for Fields {
+        fn drop(&mut self) {
+            let _ = self.process.kill();
+            let _ = self.process.wait();
+        }
+    }
+
+    struct Voxrilo {
+        process: Child,
+        folder: PathBuf,
+    }
+
+    impl Voxrilo {
+        fn start(name: &str, more: &str) -> Self {
+            let folder =
+                std::env::temp_dir().join(format!("voxrilo-e2e-{}-{name}", std::process::id()));
+            fs::create_dir_all(folder.join("models")).unwrap();
+            let model = std::env::var_os("VOXRILO_MODEL").expect("VOXRILO_MODEL is not set");
+            fs::copy(model, folder.join("models/ggml-base-q5_1.bin")).unwrap();
+            let config = "model = \"fast\"\nlanguage = \"en\"\ntrailing_space = false\n";
+            fs::write(folder.join("config.toml"), format!("{config}{more}")).unwrap();
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let process = Command::new(root.join("dist/Voxrilo.app/Contents/MacOS/voxrilo"))
+                .arg("--data-dir")
+                .arg(&folder)
+                .arg("--fixture")
+                .arg(root.join("third_party/whisper.cpp/samples/jfk.wav"))
+                .arg("--trace")
+                .arg(folder.join("trace.txt"))
+                .spawn()
+                .expect("run scripts/package-macos.sh first");
+            let app = Self { process, folder };
+            app.wait_for("ready", 1);
+            sleep(ms(500));
+            app
+        }
+
+        /// Step names with their times in microseconds.
+        fn steps(&self) -> Vec<(u64, String)> {
+            let trace = fs::read_to_string(self.folder.join("trace.txt")).unwrap_or_default();
+            trace
+                .lines()
+                .filter_map(|l| l.split_once('\t'))
+                .map(|(at, name)| (at.parse().unwrap(), name.to_owned()))
+                .collect()
+        }
+
+        fn count(&self, step: &str) -> usize {
+            self.steps().iter().filter(|(_, name)| name == step).count()
+        }
+
+        fn wait_for(&self, step: &str, times: usize) {
+            until(&format!("`{step}`, time {times}"), || {
+                (self.count(step) >= times).then_some(())
+            });
+        }
+
+        fn shortcut(&self) {
+            press(&[CONTROL, OPTION], KEY_D);
+        }
+
+        /// Dictates for a while and stops.
+        fn dictate(&self, time: Duration) {
+            let before = self.count("listening");
+            self.shortcut();
+            self.wait_for("listening", before + 1);
+            sleep(time);
+            self.shortcut();
+        }
+
+        fn window(&self, layer: i64) -> Option<Window> {
+            windows(self.process.id())
+                .into_iter()
+                .find(|w| w.layer == layer)
+        }
+
+        fn open_settings(&self) -> Window {
+            let name = NSString::from_str("app.voxrilo.open");
+            // SAFETY: a notification without content, as a second copy sends it.
+            unsafe {
+                NSDistributedNotificationCenter::defaultCenter()
+                    .postNotificationName_object_userInfo_deliverImmediately(
+                        &name, None, None, true,
+                    );
+            }
+            let window = until("the settings", || self.window(0));
+            sleep(ms(600));
+            window
+        }
+
+        /// Milliseconds from the click on the icon until the menu is there.
+        fn open_menu(&self) -> f64 {
+            let icon = self.window(STATUS).expect("no icon in the menu bar").area;
+            let x = icon.origin.x + icon.size.width / 2.0;
+            let y = icon.origin.y + icon.size.height / 2.0;
+            mouse(CGEventType::MouseMoved, x, y);
+            let clicked = Instant::now();
+            mouse(CGEventType::LeftMouseDown, x, y);
+            until("the menu", || self.window(POP_UP));
+            let took = clicked.elapsed().as_secs_f64() * 1000.0;
+            mouse(CGEventType::LeftMouseUp, x, y);
+            sleep(ms(400));
+            took
+        }
+    }
+
+    const STATUS: i64 = 25;
+    const POP_UP: i64 = 101;
+
+    impl Drop for Voxrilo {
+        fn drop(&mut self) {
+            let _ = self.process.kill();
+            let _ = self.process.wait();
+            let _ = fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    thread_local! {
+        static PASSED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn passed(what: &str) {
+        println!("ok: {what}");
+        PASSED.set(PASSED.get() + 1);
+    }
+
+    fn times(text: &str) -> usize {
+        text.to_lowercase().matches("my fellow americans").count()
+    }
+
+    pub fn run() {
+        let folder = std::env::temp_dir().join(format!("voxrilo-fields-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        for look in ["light", "dark"] {
+            let config = format!("sounds = false\ntheme = \"{look}\"\n");
+            let app = Voxrilo::start(look, &config);
+            menu(&app, look);
+            if look == "light" {
+                let ours = Fields::open(&folder, "first", 40.0, 420.0);
+                let other = Fields::open(&folder, "second", 520.0, 420.0);
+                dictation(&app, &ours, &other);
+            } else {
+                let ours = Fields::open(&folder, "third", 40.0, 420.0);
+                ours.focus(0);
+                app.shortcut();
+                app.wait_for("listening", 1);
+                sleep(ms(1500));
+                picture("indicator-dark", None);
+                press(&[], ESCAPE);
+                sleep(ms(400));
+                ours.focus(2);
+                app.shortcut();
+                sleep(ms(1500));
+                picture("card-password-dark", None);
+            }
+            settings(&app, look);
+        }
+        idle();
+        fs::remove_dir_all(&folder).unwrap();
+        println!("{} checks passed", PASSED.get());
+    }
+
+    fn dictation(app: &Voxrilo, ours: &Fields, other: &Fields) {
+        ours.focus(0);
+        for round in 1..=3 {
+            app.shortcut();
+            app.wait_for("listening", round);
+            sleep(ms(1500));
+            if round == 1 {
+                picture("indicator-light", None);
+            }
+            sleep(ms(2500));
+            app.shortcut();
+            app.wait_for("inserted", round);
+            sleep(ms(400));
+            // The third one replaces everything selected.
+            let expected = if round == 3 { 1 } else { round };
+            println!("round {round}: {}", ours.text(0));
+            assert_eq!(times(&ours.text(0)), expected);
+            if round == 2 {
+                press(&[COMMAND], KEY_A);
+            }
+        }
+        passed("text arrives exactly once and replaces the selection");
+
+        let before = ours.text(0);
+        app.dictate(ms(4000));
+        other.focus(0);
+        app.wait_for("not-inserted", 1);
+        sleep(ms(600));
+        picture("card-text-light", None);
+        assert_eq!(
+            (ours.text(0), other.text(0)),
+            (before.clone(), String::new())
+        );
+        passed("another app in front: nothing is typed");
+
+        // The card is ours, but the focus stays in the other app.
+        let card = app.window(POP_UP).expect("no card").area;
+        let buttons = card.origin.y + card.size.height - 28.0 - 16.0 - 20.0;
+        click(card.origin.x + 28.0 + 16.0 + 40.0, buttons);
+        app.wait_for("inserted", 4);
+        sleep(ms(400));
+        assert_eq!((times(&other.text(0)), ours.text(0)), (1, before.clone()));
+        passed("Insert here types into the field with the focus");
+
+        ours.focus(0);
+        app.dictate(ms(4000));
+        ours.focus(1);
+        app.wait_for("not-inserted", 2);
+        sleep(ms(400));
+        assert_eq!(
+            (ours.text(0), ours.text(1)),
+            (before.clone(), String::new())
+        );
+        passed("another field in the same window: nothing is typed");
+
+        let recognized = app.count("recognized");
+        ours.focus(1);
+        app.shortcut();
+        app.wait_for("listening", 6);
+        sleep(ms(800));
+        press(&[], ESCAPE);
+        sleep(ms(1000));
+        assert_eq!(
+            (ours.text(1), app.count("recognized")),
+            (String::new(), recognized)
+        );
+        passed("Escape discards the dictation");
+
+        ours.focus(2);
+        app.shortcut();
+        sleep(ms(2500));
+        picture("card-password-light", None);
+        assert_eq!(
+            (ours.text(2), app.count("recognized")),
+            (String::new(), recognized)
+        );
+        passed("a password field is refused");
+
+        // While the menu is open.
+        ours.focus(1);
+        app.open_menu();
+        app.dictate(ms(4000));
+        app.wait_for("inserted", 5);
+        sleep(ms(400));
+        assert_eq!(times(&ours.text(1)), 1);
+        passed("the shortcut works while the menu is open");
+        report(&app.steps());
+    }
+
+    fn menu(app: &Voxrilo, look: &str) {
+        let mut took = Vec::new();
+        for round in 0..5 {
+            took.push(app.open_menu());
+            if round == 4 {
+                picture(&format!("menu-{look}"), None);
+                for _ in 0..6 {
+                    press(&[], DOWN);
+                }
+                press(&[], RIGHT);
+                sleep(ms(500));
+                picture(&format!("menu-choices-{look}"), None);
+                press(&[], ESCAPE);
+            }
+            press(&[], ESCAPE);
+            sleep(ms(400));
+            assert!(app.window(POP_UP).is_none(), "the menu is still open");
+        }
+        println!("click to menu: {took:.0?} ms");
+        passed("the menu opens and closes");
+    }
+
+    fn settings(app: &Voxrilo, look: &str) {
+        let pages = [
+            "general",
+            "shortcut",
+            "microphone",
+            "recognition",
+            "text",
+            "appearance",
+            "privacy",
+            "advanced",
+            "about",
+        ];
+        let window = app.open_settings();
+        let (left, top) = (window.area.origin.x, window.area.origin.y);
+        for (i, page) in pages.iter().enumerate() {
+            click(left + 100.0, top + 28.0 + 64.0 + 44.0 * i as f64 + 21.0);
+            mouse(CGEventType::MouseMoved, left + 400.0, top + 14.0);
+            sleep(ms(300));
+            picture(
+                &format!("settings-{}-{page}-{look}", i + 1),
+                Some(window.id),
+            );
+        }
+        press(&[], TAB);
+        press(&[], TAB);
+        sleep(ms(200));
+        picture(&format!("settings-keyboard-{look}"), Some(window.id));
+        let script = format!(
+            "tell application \"System Events\" to get title of every button of window 1 of \
+             (first process whose unix id is {})",
+            app.process.id()
+        );
+        let names = output("/usr/bin/osascript", &["-e", &script]);
+        println!("buttons for VoiceOver: {names}");
+        assert!(names.contains("Advanced") && names.contains("Website"));
+        passed("every button has a name for VoiceOver");
+
+        // Setup starts on the Advanced page.
+        click(left + 100.0, top + 28.0 + 64.0 + 44.0 * 7.0 + 21.0);
+        sleep(ms(300));
+        let row = top + 28.0 + 108.0 + 3.0 * 66.0 + 33.0;
+        click(left + window.area.size.width - 40.0 - 75.0, row);
+        sleep(ms(700));
+        let setup = app.window(0).unwrap();
+        let next = |setup: Window| {
+            let a = setup.area;
+            click(
+                a.origin.x + a.size.width - 48.0 - 75.0,
+                a.origin.y + a.size.height - 76.0 + 22.0,
+            );
+            sleep(ms(700));
+        };
+        picture(&format!("setup-1-{look}"), Some(setup.id));
+        next(setup);
+        picture(&format!("setup-2-{look}"), Some(setup.id));
+        next(setup);
+        let inserted = app.count("inserted");
+        app.dictate(ms(4000));
+        app.wait_for("inserted", inserted + 1);
+        sleep(ms(500));
+        picture(&format!("setup-3-{look}"), Some(setup.id));
+        press(&[COMMAND], KEY_A);
+        press(&[COMMAND], KEY_C);
+        sleep(ms(300));
+        let text = output("/usr/bin/pbpaste", &[]);
+        assert_eq!(times(&text), 1, "{text}");
+        passed("dictation works in setup, and so do Cmd+A and Cmd+C");
+        next(setup);
+        assert!(app.window(0).is_none(), "setup did not close");
+        passed("setup goes from start to finish");
+    }
+
+    /// Memory and processor use after a dictation, with the model unloaded.
+    fn idle() {
+        let app = Voxrilo::start("idle", "sounds = false\nkeep_model_seconds = 0\n");
+        let id = app.process.id().to_string();
+        let memory = || output("/usr/bin/footprint", &["-p", &id]);
+        let line = |text: String| {
+            let found = text
+                .lines()
+                .find(|l| l.contains("Footprint:"))
+                .map(str::to_owned);
+            found.unwrap_or(text)
+        };
+        sleep(ms(2000));
+        println!("idle after start: {}", line(memory()));
+        let used = || output("/bin/ps", &["-o", "time=,rss=", "-p", &id]);
+        let before = used();
+        sleep(ms(20_000));
+        println!(
+            "processor time and memory, 20 s apart: {before} | {}",
+            used()
+        );
+        app.dictate(ms(3000));
+        app.wait_for("recognized", 1);
+        sleep(ms(3000));
+        println!("idle after a dictation: {}", line(memory()));
+    }
+
+    fn report(steps: &[(u64, String)]) {
+        println!("started in {} ms", steps[0].0 / 1000);
+        for (from, to) in [
+            ("shortcut", "indicator"),
+            ("shortcut", "listening"),
+            ("stop", "recorded"),
+            ("stop", "recognized"),
+            ("stop", "inserted"),
+        ] {
+            let mut start = None;
+            let mut spans = Vec::new();
+            for (at, name) in steps {
+                if name == from {
+                    start = Some(at);
+                } else if name == to
+                    && let Some(start) = start.take()
+                {
+                    spans.push((at - start) as f64 / 1000.0);
+                }
+            }
+            println!("{from} -> {to}: {spans:.1?} ms");
+        }
+    }
+}

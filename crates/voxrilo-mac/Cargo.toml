@@ -17,3 +17,7 @@ objc2-core-graphics = "0.3.2"
 objc2-foundation = "0.3.2"
 objc2-quartz-core = "0.3.2"
 objc2-service-management = "0.3.2"
+
+[[test]]
+name = "end_to_end"
+harness = false
