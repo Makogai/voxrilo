@@ -11,6 +11,10 @@ const SIZES: [usize; 5] = [16, 24, 32, 48, 256];
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let var = |name| env::var(name).unwrap_or_default();
+    if var("CARGO_CFG_TARGET_OS") == "macos" {
+        // The bindings name many system libraries that Voxrilo does not use.
+        println!("cargo:rustc-link-arg-bins=-Wl,-dead_strip_dylibs");
+    }
     if var("CARGO_CFG_TARGET_OS") != "windows" || var("CARGO_CFG_TARGET_ENV") != "msvc" {
         return;
     }
