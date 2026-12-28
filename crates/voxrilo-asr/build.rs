@@ -30,6 +30,13 @@ fn main() {
         // OpenMP would add a runtime DLL; ggml has its own thread pool.
         .define("GGML_OPENMP", "OFF")
         .define("GGML_CCACHE", "OFF");
+    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64") {
+        // ggml leaves these out if SOURCE_DATE_EPOCH is set, as package builds
+        // do, which makes recognition many times slower.
+        for set in ["SSE42", "AVX", "AVX2", "BMI2", "FMA", "F16C"] {
+            config.define(format!("GGML_{set}"), "ON");
+        }
+    }
     let windows = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
     let linux = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux");
     let vulkan =
