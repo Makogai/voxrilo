@@ -9,13 +9,13 @@ From `app/tests/end_to_end.rs`, with recorded speech played at normal speed.
 
 | Step | Time |
 |---|---|
-| Start of the program | 18-22 ms |
-| Shortcut to visible indicator | 3-19 ms |
-| Shortcut to listening, recorded speech | 27-52 ms |
+| Start of the program | 30-44 ms |
+| Shortcut to visible indicator | 2-10 ms |
+| Shortcut to listening, recorded speech | 24-55 ms |
 | Opening the real default microphone (10 times) | 38-62 ms |
-| Automatic stop to text ready, Balanced | 4 ms |
-| Automatic stop to text typed, Balanced | 522 ms |
-| Second press in mid-sentence to text typed, Fast | 398-402 ms |
+| Automatic stop to text ready, Balanced | 5 ms |
+| Automatic stop to text typed, Balanced | 501 ms |
+| Second press in mid-sentence to text typed, Fast | 318-349 ms |
 
 Most of the last two is the test window answering slowly when asked about its text
 field. A real app in the foreground answered in 3-5 ms, 20-27 ms the first time.
