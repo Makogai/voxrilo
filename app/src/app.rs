@@ -231,6 +231,10 @@ struct App {
 
 pub fn run(options: Options) -> Result<(), Box<dyn Error>> {
     let started = Instant::now();
+    #[cfg(target_os = "linux")]
+    if options.toggle && platform::toggle_running_copy() {
+        return Ok(());
+    }
     prepare_process();
     // A copy with its own data folder is independent, as in the tests.
     let mut instance = None;
@@ -417,6 +421,16 @@ impl App {
                 win,
             } => {
                 self.on_shortcut_keys(key, Shortcut::from_keys(key, ctrl, alt, shift, win));
+            }
+            #[cfg(target_os = "linux")]
+            UiEvent::Toggle => {
+                leave_menu();
+                self.begin_or(Event::ToggleRequested);
+            }
+            #[cfg(target_os = "linux")]
+            UiEvent::Trouble(trouble) => {
+                let (title, body) = trouble.text();
+                self.notice(title, body);
             }
             UiEvent::PanelRescaled => self.refresh(),
             UiEvent::PanelClosed => self.close_panel(),
