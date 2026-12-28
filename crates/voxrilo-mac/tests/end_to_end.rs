@@ -120,7 +120,6 @@ mod driver {
                 return value;
             }
             if Instant::now() > end {
-                picture("failed", None);
                 panic!("waited too long for {what}");
             }
             sleep(ms(5));
@@ -129,6 +128,7 @@ mod driver {
 
     #[derive(Debug, Clone, Copy)]
     struct Window {
+        owner: i64,
         id: i64,
         layer: i64,
         area: CGRect,
@@ -136,6 +136,21 @@ mod driver {
 
     /// Windows of a process on the screen, front to back.
     fn windows(process: u32) -> Vec<Window> {
+        let all = all_windows().into_iter();
+        all.filter(|w| w.owner == i64::from(process)).collect()
+    }
+
+    /// Our icon in the menu bar, which is the newest and so the leftmost. Its
+    /// window belongs to the system since macOS 26.
+    fn icon() -> CGRect {
+        let icons = all_windows().into_iter().filter(|w| w.layer == STATUS);
+        let areas = icons.map(|w| w.area).filter(|a| a.size.width < 60.0);
+        areas
+            .min_by(|a, b| a.origin.x.total_cmp(&b.origin.x))
+            .expect("no icon in the menu bar")
+    }
+
+    fn all_windows() -> Vec<Window> {
         let options = CGWindowListOption::OptionOnScreenOnly;
         let list = CGWindowListCopyWindowInfo(options, 0).expect("needs a desktop session");
         // SAFETY: the documented content is dictionaries with string keys.
@@ -153,14 +168,12 @@ mod driver {
         list.iter()
             .filter_map(|w| {
                 let number = |key: &CFString| w.get(key)?.downcast::<CFNumber>().ok()?.as_i64();
-                if number(owner)? != i64::from(process) {
-                    return None;
-                }
                 let bounds = w.get(bounds)?.downcast::<CFDictionary>().ok()?;
                 let mut area = CGRect::ZERO;
                 // SAFETY: a dictionary in the documented form, and a valid pointer.
                 unsafe { CGRectMakeWithDictionaryRepresentation(Some(&bounds), &mut area) };
                 Some(Window {
+                    owner: number(owner)?,
                     id: number(id)?,
                     layer: number(layer)?,
                     area,
@@ -175,6 +188,7 @@ mod driver {
     const KEY_A: u16 = 0;
     const KEY_C: u16 = 8;
     const KEY_D: u16 = 2;
+    const BACKSPACE: u16 = 51;
     const TAB: u16 = 48;
     const ESCAPE: u16 = 53;
     const DOWN: u16 = 125;
@@ -276,6 +290,13 @@ mod driver {
             sleep(ms(400));
         }
 
+        fn clear(&self, index: usize) {
+            self.focus(index);
+            press(&[COMMAND], KEY_A);
+            press(&[], BACKSPACE);
+            sleep(ms(150));
+        }
+
         fn text(&self, index: usize) -> String {
             let all = fs::read_to_string(&self.file).unwrap();
             all.lines().nth(index).unwrap_or_default().to_owned()
@@ -374,7 +395,7 @@ mod driver {
 
         /// Milliseconds from the click on the icon until the menu is there.
         fn open_menu(&self) -> f64 {
-            let icon = self.window(STATUS).expect("no icon in the menu bar").area;
+            let icon = icon();
             let x = icon.origin.x + icon.size.width / 2.0;
             let y = icon.origin.y + icon.size.height / 2.0;
             mouse(CGEventType::MouseMoved, x, y);
@@ -401,11 +422,25 @@ mod driver {
 
     thread_local! {
         static PASSED: Cell<usize> = const { Cell::new(0) };
+        static FAILED: Cell<usize> = const { Cell::new(0) };
     }
 
     fn passed(what: &str) {
         println!("ok: {what}");
         PASSED.set(PASSED.get() + 1);
+    }
+
+    /// Runs one part. The others go on if it fails.
+    fn part(name: &str, work: impl FnOnce()) {
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).is_err() {
+            println!("FAILED: {name}");
+            picture(&format!("failed-{name}"), None);
+            FAILED.set(FAILED.get() + 1);
+            // Whatever is open.
+            press(&[], ESCAPE);
+            press(&[], ESCAPE);
+            sleep(ms(500));
+        }
     }
 
     fn times(text: &str) -> usize {
@@ -415,46 +450,36 @@ mod driver {
     pub fn run() {
         let folder = std::env::temp_dir().join(format!("voxrilo-fields-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
+        let ours = Fields::open(&folder, "first", 40.0, 420.0);
+        let other = Fields::open(&folder, "second", 520.0, 420.0);
         for look in ["light", "dark"] {
             let config = format!("sounds = false\ntheme = \"{look}\"\n");
-            let app = Voxrilo::start(look, &config);
-            menu(&app, look);
+            let start = || Voxrilo::start(look, &config);
+            part("menu", || menu(&start(), look));
+            part("password", || password(&start(), &ours, look));
             if look == "light" {
-                let ours = Fields::open(&folder, "first", 40.0, 420.0);
-                let other = Fields::open(&folder, "second", 520.0, 420.0);
-                dictation(&app, &ours, &other);
-            } else {
-                let ours = Fields::open(&folder, "third", 40.0, 420.0);
-                ours.focus(0);
-                app.shortcut();
-                app.wait_for("listening", 1);
-                sleep(ms(1500));
-                picture("indicator-dark", None);
-                press(&[], ESCAPE);
-                sleep(ms(400));
-                ours.focus(2);
-                app.shortcut();
-                sleep(ms(1500));
-                picture("card-password-dark", None);
+                part("dictation", || dictation(&start(), &ours));
+                part("focus", || focus(&start(), &ours, &other));
+                part("escape", || escape(&start(), &ours));
+                part("menu-shortcut", || shortcut_in_menu(&start(), &ours));
             }
-            settings(&app, look);
+            part("settings", || settings(&start(), look));
+            part("setup", || setup(&start(), look));
         }
-        idle();
+        part("idle", idle);
         fs::remove_dir_all(&folder).unwrap();
-        println!("{} checks passed", PASSED.get());
+        println!(
+            "{} checks passed, {} parts failed",
+            PASSED.get(),
+            FAILED.get()
+        );
+        assert_eq!(FAILED.get(), 0);
     }
 
-    fn dictation(app: &Voxrilo, ours: &Fields, other: &Fields) {
-        ours.focus(0);
+    fn dictation(app: &Voxrilo, ours: &Fields) {
+        ours.clear(0);
         for round in 1..=3 {
-            app.shortcut();
-            app.wait_for("listening", round);
-            sleep(ms(1500));
-            if round == 1 {
-                picture("indicator-light", None);
-            }
-            sleep(ms(2500));
-            app.shortcut();
+            app.dictate(ms(4000));
             app.wait_for("inserted", round);
             sleep(ms(400));
             // The third one replaces everything selected.
@@ -465,9 +490,14 @@ mod driver {
                 press(&[COMMAND], KEY_A);
             }
         }
+        report(&app.steps());
         passed("text arrives exactly once and replaces the selection");
+    }
 
-        let before = ours.text(0);
+    fn focus(app: &Voxrilo, ours: &Fields, other: &Fields) {
+        other.clear(0);
+        ours.clear(1);
+        ours.clear(0);
         app.dictate(ms(4000));
         other.focus(0);
         app.wait_for("not-inserted", 1);
@@ -475,7 +505,7 @@ mod driver {
         picture("card-text-light", None);
         assert_eq!(
             (ours.text(0), other.text(0)),
-            (before.clone(), String::new())
+            (String::new(), String::new())
         );
         passed("another app in front: nothing is typed");
 
@@ -483,9 +513,9 @@ mod driver {
         let card = app.window(POP_UP).expect("no card").area;
         let buttons = card.origin.y + card.size.height - 28.0 - 16.0 - 20.0;
         click(card.origin.x + 28.0 + 16.0 + 40.0, buttons);
-        app.wait_for("inserted", 4);
+        app.wait_for("inserted", 1);
         sleep(ms(400));
-        assert_eq!((times(&other.text(0)), ours.text(0)), (1, before.clone()));
+        assert_eq!((times(&other.text(0)), ours.text(0)), (1, String::new()));
         passed("Insert here types into the field with the focus");
 
         ours.focus(0);
@@ -493,44 +523,45 @@ mod driver {
         ours.focus(1);
         app.wait_for("not-inserted", 2);
         sleep(ms(400));
-        assert_eq!(
-            (ours.text(0), ours.text(1)),
-            (before.clone(), String::new())
-        );
+        assert_eq!((ours.text(0), ours.text(1)), (String::new(), String::new()));
         passed("another field in the same window: nothing is typed");
+    }
 
-        let recognized = app.count("recognized");
-        ours.focus(1);
+    fn escape(app: &Voxrilo, ours: &Fields) {
+        ours.clear(0);
         app.shortcut();
-        app.wait_for("listening", 6);
+        app.wait_for("listening", 1);
         sleep(ms(800));
         press(&[], ESCAPE);
         sleep(ms(1000));
-        assert_eq!(
-            (ours.text(1), app.count("recognized")),
-            (String::new(), recognized)
-        );
+        assert_eq!((ours.text(0), app.count("recognized")), (String::new(), 0));
         passed("Escape discards the dictation");
+    }
 
+    fn password(app: &Voxrilo, ours: &Fields, look: &str) {
+        ours.clear(0);
+        app.shortcut();
+        app.wait_for("listening", 1);
+        sleep(ms(1500));
+        picture(&format!("indicator-{look}"), None);
+        press(&[], ESCAPE);
+        sleep(ms(500));
         ours.focus(2);
         app.shortcut();
         sleep(ms(2500));
-        picture("card-password-light", None);
-        assert_eq!(
-            (ours.text(2), app.count("recognized")),
-            (String::new(), recognized)
-        );
+        picture(&format!("card-password-{look}"), None);
+        assert_eq!((ours.text(2), app.count("recognized")), (String::new(), 0));
         passed("a password field is refused");
+    }
 
-        // While the menu is open.
-        ours.focus(1);
+    fn shortcut_in_menu(app: &Voxrilo, ours: &Fields) {
+        ours.clear(1);
         app.open_menu();
         app.dictate(ms(4000));
-        app.wait_for("inserted", 5);
+        app.wait_for("inserted", 1);
         sleep(ms(400));
         assert_eq!(times(&ours.text(1)), 1);
         passed("the shortcut works while the menu is open");
-        report(&app.steps());
     }
 
     fn menu(app: &Voxrilo, look: &str) {
@@ -591,8 +622,12 @@ mod driver {
         println!("buttons for VoiceOver: {names}");
         assert!(names.contains("Advanced") && names.contains("Website"));
         passed("every button has a name for VoiceOver");
+    }
 
-        // Setup starts on the Advanced page.
+    fn setup(app: &Voxrilo, look: &str) {
+        // It starts on the Advanced page.
+        let window = app.open_settings();
+        let (left, top) = (window.area.origin.x, window.area.origin.y);
         click(left + 100.0, top + 28.0 + 64.0 + 44.0 * 7.0 + 21.0);
         sleep(ms(300));
         let row = top + 28.0 + 108.0 + 3.0 * 66.0 + 33.0;

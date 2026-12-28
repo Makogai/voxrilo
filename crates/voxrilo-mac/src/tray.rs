@@ -8,13 +8,14 @@ use crate::{
 };
 use block2::RcBlock;
 use objc2::{
-    AllocAnyThread, MainThreadMarker, MainThreadOnly, Message, rc::Retained, runtime::AnyObject,
+    AllocAnyThread, MainThreadMarker, MainThreadOnly, Message,
+    rc::Retained,
+    runtime::{AnyObject, ProtocolObject},
     sel,
 };
 use objc2_app_kit::{
-    NSColor, NSControlStateValueOff, NSControlStateValueOn, NSEventMask, NSFont,
-    NSFontAttributeName, NSForegroundColorAttributeName, NSImage, NSMenu, NSMenuItem, NSStatusBar,
-    NSStatusItem, NSView,
+    NSColor, NSControlStateValueOff, NSControlStateValueOn, NSFont, NSFontAttributeName,
+    NSForegroundColorAttributeName, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem, NSView,
 };
 use objc2_foundation::{
     NSDictionary, NSMutableAttributedString, NSPoint, NSRange, NSRect, NSSize, NSString,
@@ -42,6 +43,7 @@ pub enum MenuItem {
 /// The icon in the menu bar.
 pub struct Tray {
     item: Retained<NSStatusItem>,
+    menu: Retained<NSMenu>,
     recording: bool,
 }
 
@@ -50,17 +52,16 @@ impl Tray {
         let mtm = main_thread();
         // As wide as the icon asks for.
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(-1.0);
-        let button = item
-            .button(mtm)
-            .ok_or_else(|| Error::new("the menu bar has no room"))?;
-        // SAFETY: the delegate has this action and lives as long as the process.
-        unsafe {
-            button.setTarget(Some(&delegate()));
-            button.setAction(Some(sel!(trayClicked:)));
+        if item.button(mtm).is_none() {
+            return Err(Error::new("the menu bar has no room"));
         }
-        button.sendActionOn(NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown);
+        // Asks for its entries whenever it opens.
+        let menu = build(&[], mtm);
+        menu.setDelegate(Some(ProtocolObject::from_ref(&*delegate())));
+        item.setMenu(Some(&menu));
         let mut tray = Self {
             item,
+            menu,
             recording: false,
         };
         tray.set_tip(tooltip)?;
@@ -129,6 +130,11 @@ fn icon(recording: bool) -> Retained<NSImage> {
 
 thread_local! {
     static OPEN: RefCell<Option<Retained<NSMenu>>> = const { RefCell::new(None) };
+}
+
+/// The menu of the icon is gone.
+pub(crate) fn closed() {
+    OPEN.set(None);
 }
 
 /// Gives the open menu new entries.
