@@ -1,7 +1,7 @@
 //! Finds the focused text field through AT-SPI, the interface that screen
 //! readers use. Only its identity and role are asked for, never its content.
 
-use crate::{error::Result, target::Field};
+use crate::{error::Result, hotkey, target::Field};
 use std::{
     collections::VecDeque,
     hash::{DefaultHasher, Hash, Hasher},
@@ -28,6 +28,8 @@ const FOCUSED: u32 = 12;
 /// For one answer of an app, and for a whole search.
 const PATIENCE: Duration = Duration::from_millis(500);
 const SEARCH_LIMIT: Duration = Duration::from_millis(800);
+/// How long the focus may take to return after our shortcut was pressed.
+const RETURNS_WITHIN: Duration = Duration::from_millis(200);
 
 /// An element of an app: its address on the bus and its path there.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -157,9 +159,13 @@ fn follow() -> Result<()> {
                 let parts = body.deserialize::<Structure>();
                 let on = parts
                     .is_ok_and(|p| matches!(p.fields().get(1), Some(Value::I32(on)) if *on == 1));
-                if on {
-                    seen(|s| s.focused = Some(element));
-                }
+                seen(|s| {
+                    if on {
+                        s.focused = Some(element);
+                    } else if s.focused.as_ref() == Some(&element) && !hotkey::is_holding() {
+                        s.focused = None;
+                    }
+                });
             }
             "Activate" => {
                 let process = process_of(&conn, &element.app);
@@ -199,23 +205,43 @@ impl Apps {
             self.0 = connect().ok();
         }
         let conn = self.0.as_ref()?;
-        let known = seen(|s| s.focused.clone());
-        if let Some(field) = known.and_then(|e| check(conn, &e, process)) {
-            return Some(field);
+        let until = Instant::now() + RETURNS_WITHIN;
+        loop {
+            let known = seen(|s| s.focused.clone());
+            if let Some(field) = known.and_then(|e| check(conn, &e, process)) {
+                return Some(field);
+            }
+            match search(conn, process) {
+                Found::Field(field) => return Some(field),
+                Found::NoFocus if Instant::now() < until => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                _ => return None,
+            }
         }
-        search(conn, process)
     }
+}
+
+enum Found {
+    Field(Field),
+    /// The app describes itself, but nothing in it has the focus right now.
+    NoFocus,
+    Nothing,
 }
 
 /// Describes an element if it really has the focus, in the active window.
 fn check(conn: &Connection, element: &Element, process: u32) -> Option<Field> {
-    if !has(state(conn, element)?, FOCUSED) {
-        return None;
-    }
+    let focused = has(state(conn, element)?, FOCUSED);
     // Sandboxed apps know themselves under another process number, so the state
     // of the window counts as well.
     let same = process != 0 && process_of(conn, &element.app) == process;
-    if !same && !in_active_window(conn, element) {
+    let sure = if focused {
+        same || in_active_window(conn, element)
+    } else {
+        // It had the focus when our shortcut took the keyboard.
+        same && hotkey::is_holding()
+    };
+    if !sure {
         return None;
     }
     describe(conn, element)
@@ -249,35 +275,46 @@ fn in_active_window(conn: &Connection, element: &Element) -> bool {
 
 /// For apps that had the focus before Voxrilo started: looks through the active
 /// app, level by level.
-fn search(conn: &Connection, process: u32) -> Option<Field> {
+fn search(conn: &Connection, process: u32) -> Found {
     let until = Instant::now() + SEARCH_LIMIT;
+    let Ok(path) = ROOT.try_into() else {
+        return Found::Nothing;
+    };
     let root = Element {
         app: REGISTRY.into(),
-        path: ROOT.try_into().ok()?,
+        path,
     };
+    let apps = children(conn, &root);
+    let ours = |app: &&Element| process != 0 && process_of(conn, &app.app) == process;
     let mut queue = VecDeque::new();
-    for app in children(conn, &root) {
-        let ours = process != 0 && process_of(conn, &app.app) == process;
-        for window in children(conn, &app) {
-            if ours || state(conn, &window).is_some_and(|s| has(s, ACTIVE)) {
-                queue.push_back(window);
-            }
-        }
+    if let Some(app) = apps.iter().find(ours) {
+        queue.extend(children(conn, app));
+    } else {
+        let windows = apps.iter().flat_map(|app| children(conn, app));
+        queue.extend(windows.filter(|w| state(conn, w).is_some_and(|s| has(s, ACTIVE))));
     }
+    // A window with the focus is no field. Window managers have such windows.
+    let windows = queue.len();
+    if windows == 0 {
+        return Found::Nothing;
+    }
+    let mut looked = 0;
     while let Some(element) = queue.pop_front() {
         if Instant::now() > until {
-            return None;
+            return Found::Nothing;
         }
+        looked += 1;
         // The innermost focused element is the field.
-        if state(conn, &element).is_some_and(|s| has(s, FOCUSED)) {
+        if looked > windows && state(conn, &element).is_some_and(|s| has(s, FOCUSED)) {
             let inner = children(conn, &element)
                 .into_iter()
                 .find(|c| state(conn, c).is_some_and(|s| has(s, FOCUSED)));
-            return describe(conn, &inner.unwrap_or(element));
+            let field = describe(conn, &inner.unwrap_or(element));
+            return field.map_or(Found::Nothing, Found::Field);
         }
         queue.extend(children(conn, &element));
     }
-    None
+    Found::NoFocus
 }
 
 fn ask<T>(conn: &Connection, element: &Element, question: &str) -> Option<T>

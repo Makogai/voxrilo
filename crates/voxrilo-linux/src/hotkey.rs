@@ -9,6 +9,7 @@ use crate::{
 };
 use std::{
     cell::RefCell,
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 use x11rb::protocol::{
@@ -235,6 +236,18 @@ thread_local! {
     static GRABS: RefCell<Vec<Grab>> = const { RefCell::new(Vec::new()) };
 }
 
+/// While a shortcut is down, X11 sends all keys to us, and some apps say that
+/// their field lost the focus.
+static HOLDING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn is_holding() -> bool {
+    HOLDING.load(Ordering::Relaxed)
+}
+
+fn update_holding(grabs: &[Grab]) {
+    HOLDING.store(grabs.iter().any(|g| g.down.is_some()), Ordering::Relaxed);
+}
+
 /// A registered shortcut; dropping it gives the combination back.
 pub struct Registration {
     /// `None` if the desktop handles it.
@@ -298,6 +311,7 @@ impl Drop for Registration {
                 for lock in LOCKS {
                     release(grab.key, grab.modifiers | lock);
                 }
+                update_holding(grabs);
             }
         });
     }
@@ -341,9 +355,11 @@ pub(crate) fn on_event(event: &Event) -> bool {
                 return false;
             };
             let now = Instant::now();
+            let id = grab.id;
             let before = grab.down.replace(now);
+            update_holding(grabs);
             if before.is_none_or(|t| now - t > REPEATS_WITHIN) {
-                push_event(UiEvent::Hotkey(grab.id));
+                push_event(UiEvent::Hotkey(id));
             }
             true
         }
@@ -351,7 +367,9 @@ pub(crate) fn on_event(event: &Event) -> bool {
             let found = grabs
                 .iter_mut()
                 .find(|g| g.key == e.detail && g.down.is_some());
-            found.is_some_and(|grab| grab.down.take().is_some())
+            let ours = found.is_some_and(|grab| grab.down.take().is_some());
+            update_holding(grabs);
+            ours
         }
         _ => false,
     })

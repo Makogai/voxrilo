@@ -2,7 +2,7 @@
 <component type="desktop-application">
   <id>io.github.makogai.Voxrilo</id>
   <name>Voxrilo</name>
-  <summary>Your voice. Anywhere.</summary>
+  <summary>Dictation for every app</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>LicenseRef-proprietary=https://github.com/Makogai/voxrilo</project_license>
   <developer id="io.github.makogai"><name>Makogai</name></developer>
@@ -16,7 +16,6 @@
   </description>
   <launchable type="desktop-id">io.github.makogai.Voxrilo.desktop</launchable>
   <url type="homepage">https://makogai.github.io/voxrilo/</url>
-  <url type="vcs-browser">https://github.com/Makogai/voxrilo</url>
   <url type="bugtracker">https://github.com/Makogai/voxrilo/issues</url>
   <categories>
     <category>Utility</category>

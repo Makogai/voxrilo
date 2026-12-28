@@ -34,13 +34,13 @@ def run(*command):
     return subprocess.run(command, check=True, capture_output=True, text=True).stdout
 
 
-def wait(what, condition, limit=20.0):
+def wait(what, condition, limit=20.0, state=lambda: ""):
     until = time.monotonic() + limit
     while True:
         value = condition()
         if value:
             return value
-        assert time.monotonic() < until, f"waited in vain: {what}"
+        assert time.monotonic() < until, f"waited in vain: {what} {state()}"
         time.sleep(0.01)
 
 
@@ -117,7 +117,7 @@ class Voxrilo:
         return sum(step == name for _, step in self.steps())
 
     def wait_for(self, step, times=1):
-        wait(f"{step} in {self.steps()}", lambda: self.count(step) >= times)
+        wait(step, lambda: self.count(step) >= times, state=lambda: f"in {self.steps()}")
 
     def dictate(self, seconds=4.0):
         before = self.count("listening")
