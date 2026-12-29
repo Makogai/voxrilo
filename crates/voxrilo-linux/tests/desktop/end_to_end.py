@@ -237,7 +237,10 @@ def test_the_indicator_is_on_every_screen():
             def shown():
                 search = ["xdotool", "search", "--onlyvisible", "--class", "^voxrilo$"]
                 found = subprocess.run(search, capture_output=True, text=True).stdout.split()
-                return [run("xdotool", "getwindowgeometry", "--shell", w) for w in found]
+                ask = ["xdotool", "getwindowgeometry", "--shell"]
+                answers = [subprocess.run([*ask, w], capture_output=True, text=True) for w in found]
+                # A window may close between the two questions.
+                return [a.stdout for a in answers if a.returncode == 0]
 
             press(SHORTCUT)
             app.wait_for("listening")
