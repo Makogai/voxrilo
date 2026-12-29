@@ -29,6 +29,8 @@ fn main() -> std::process::ExitCode {
     };
     let result = if options.uninstall {
         app::uninstall()
+    } else if options.install {
+        app::install_and_start()
     } else {
         app::run(options)
     };

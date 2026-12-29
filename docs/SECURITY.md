@@ -19,7 +19,7 @@ Not done yet: code signing, signed updates, dependency scanning in CI.
 
 ## Installing
 
-On Windows, Install copies the program to `%LOCALAPPDATA%\Programs\Voxrilo`, adds a Start menu shortcut
+On Windows, the installer and the Install button copy the program to `%LOCALAPPDATA%\Programs\Voxrilo`, adds a Start menu shortcut
 and an entry under `HKCU\...\Uninstall\Voxrilo`. It needs no administrator rights.
 Uninstalling removes these and asks before deleting settings and models. The program is not
 signed yet, so Windows may warn about an unknown publisher.

@@ -27,6 +27,8 @@ use windows::core::{Interface, PCWSTR, Result, w};
 
 const UNINSTALL_KEY: PCWSTR =
     w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Voxrilo");
+/// The licences of the libraries inside. They come with every download.
+const NOTICES: &str = "THIRD-PARTY-NOTICES.txt";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 fn folder(variable: &str, rest: &str) -> io::Result<PathBuf> {
@@ -57,7 +59,12 @@ pub fn install(version: &str) -> Result<PathBuf> {
     if let Some(folder) = program.parent() {
         fs::create_dir_all(folder)?;
     }
-    fs::copy(std::env::current_exe()?, &program)?;
+    let this = std::env::current_exe()?;
+    let notices = this.with_file_name(NOTICES);
+    if notices.exists() {
+        fs::copy(notices, program.with_file_name(NOTICES))?;
+    }
+    fs::copy(this, &program)?;
     create_shortcut(&program, &start_menu_entry()?)?;
     let quoted = format!("\"{}\"", program.display());
     let size = fs::metadata(&program)?.len().div_ceil(1024) as u32;
@@ -99,6 +106,10 @@ pub fn uninstall() -> Result<()> {
     unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, UNINSTALL_KEY) }.ok()?;
     if is_installed_copy() {
         let program = program()?;
+        let notices = program.with_file_name(NOTICES);
+        if notices.exists() {
+            fs::remove_file(notices)?;
+        }
         let folder = program.parent().unwrap_or(Path::new(""));
         // A running program cannot delete itself, so this waits two seconds.
         // `rmdir` without /s removes the folder only if nothing else is in it.
