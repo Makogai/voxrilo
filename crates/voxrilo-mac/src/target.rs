@@ -1,5 +1,5 @@
 use crate::{main_thread, shell::Waker, typing_allowed};
-use objc2_app_kit::{NSApplication, NSTextView, NSWorkspace};
+use objc2_app_kit::{NSApplication, NSRunningApplication, NSTextView, NSWorkspace};
 use objc2_core_foundation::{
     CFArray, CFDictionary, CFHash, CFNumber, CFRetained, CFString, CFType, CGPoint, CGRect,
 };
@@ -45,6 +45,11 @@ impl Target {
     /// from the top left of the main display.
     pub fn window(&self) -> CGPoint {
         self.middle
+    }
+
+    /// Whether both are places in the same window.
+    pub fn shares_window(&self, other: &Self) -> bool {
+        self == other
     }
 
     pub fn process(&self) -> i32 {
@@ -99,6 +104,8 @@ pub struct Field {
     /// Identifies the element while it exists; empty if the app gives none.
     pub id: Vec<i32>,
     pub is_password: bool,
+    /// False only if typed text would certainly vanish.
+    pub takes_text: bool,
 }
 
 /// Asks about the focused field on its own thread. The question goes to the
@@ -147,6 +154,7 @@ impl FieldWatcher {
             let field = text.map(|view| Field {
                 id: identity(std::process::id() as i32, ptr::from_ref(&*view).addr()),
                 is_password: false,
+                takes_text: true,
             });
             // Fails only while the app is quitting.
             let _ = self.answers.send((ticket, field));
@@ -174,6 +182,11 @@ unsafe extern "C" {
         name: *const CFString,
         value: *mut *mut CFType,
     ) -> i32;
+    fn AXUIElementIsAttributeSettable(
+        element: *const CFType,
+        name: *const CFString,
+        settable: *mut u8,
+    ) -> i32;
     fn AXUIElementGetPid(element: *const CFType, process: *mut i32) -> i32;
 }
 
@@ -189,6 +202,73 @@ fn attribute(element: &CFType, name: &'static str) -> Option<CFRetained<CFType>>
     unsafe {
         AXUIElementCopyAttributeValue(element, &raw const *name, &mut value);
         NonNull::new(value).map(|v| CFRetained::from_raw(v))
+    }
+}
+
+fn is_settable(element: &CFType, name: &'static str) -> bool {
+    let name = CFString::from_static_str(name);
+    let mut settable = 0;
+    // SAFETY: valid arguments. A failure leaves the answer at no.
+    unsafe { AXUIElementIsAttributeSettable(element, &raw const *name, &mut settable) };
+    settable != 0
+}
+
+fn process_of(element: &CFType) -> i32 {
+    let mut process = 0;
+    // SAFETY: a valid element and pointer.
+    unsafe { AXUIElementGetPid(element, &mut process) };
+    process
+}
+
+/// What an element does with typed text, going by its role.
+#[derive(Debug, PartialEq, Eq)]
+enum Typing {
+    Takes,
+    /// Shows something, which some apps let the user edit in place.
+    IfEditable,
+    Never,
+    Unknown,
+}
+
+fn typing_into(role: &str) -> Typing {
+    match role {
+        "AXTextField" | "AXTextArea" | "AXComboBox" => Typing::Takes,
+        "AXWebArea" | "AXImage" | "AXLink" | "AXList" | "AXOutline" | "AXBrowser"
+        | "AXStaticText" | "AXHeading" => Typing::IfEditable,
+        "AXButton"
+        | "AXCheckBox"
+        | "AXRadioButton"
+        | "AXRadioGroup"
+        | "AXPopUpButton"
+        | "AXSlider"
+        | "AXToolbar"
+        | "AXDisclosureTriangle"
+        | "AXScrollBar"
+        | "AXTabGroup" => Typing::Never,
+        role if role.starts_with("AXMenu") => Typing::Never,
+        _ => Typing::Unknown,
+    }
+}
+
+/// Finder without a window: the desktop has the focus.
+fn is_desktop(process: i32) -> bool {
+    let app = NSRunningApplication::runningApplicationWithProcessIdentifier(process);
+    app.and_then(|a| a.bundleIdentifier())
+        .is_some_and(|id| id.to_string() == "com.apple.finder")
+        && front_window(process).is_none()
+}
+
+fn takes_text(element: &CFType, process: i32) -> bool {
+    let role = attribute(element, "AXRole")
+        .and_then(|v| v.downcast::<CFString>().ok())
+        .map(|v| v.to_string());
+    match typing_into(role.as_deref().unwrap_or_default()) {
+        Typing::Takes => true,
+        Typing::IfEditable => {
+            is_settable(element, "AXValue") || is_settable(element, "AXSelectedText")
+        }
+        Typing::Never => false,
+        Typing::Unknown => !is_desktop(process),
     }
 }
 
@@ -210,17 +290,35 @@ fn focused_field() -> Option<Field> {
         return Some(Field {
             id: Vec::new(),
             is_password: secure,
+            takes_text: !attribute(&system, "AXFocusedApplication")
+                .is_some_and(|app| is_desktop(process_of(&app))),
         });
     };
     let marked_secure = attribute(&element, "AXSubrole")
         .and_then(|v| v.downcast::<CFString>().ok())
         .is_some_and(|v| v.to_string() == "AXSecureTextField");
-    let mut process = 0;
-    // SAFETY: a valid element and pointer.
-    unsafe { AXUIElementGetPid(&raw const *element, &mut process) };
+    let process = process_of(&element);
     Some(Field {
         // The same element always has the same hash.
         id: identity(process, CFHash(Some(&element)) as usize),
         is_password: secure || marked_secure,
+        takes_text: takes_text(&element, process),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_known_controls_refuse_text() {
+        assert_eq!(typing_into("AXTextArea"), Typing::Takes);
+        assert_eq!(typing_into("AXWebArea"), Typing::IfEditable);
+        assert_eq!(typing_into("AXSlider"), Typing::Never);
+        assert_eq!(typing_into("AXMenuItem"), Typing::Never);
+        // Terminals and games often describe nothing but their window.
+        for role in ["", "AXWindow", "AXGroup", "AXCell", "AXTable"] {
+            assert_eq!(typing_into(role), Typing::Unknown);
+        }
+    }
 }

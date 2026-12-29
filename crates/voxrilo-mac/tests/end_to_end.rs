@@ -29,8 +29,8 @@ mod field {
     use block2::RcBlock;
     use objc2::{MainThreadMarker, MainThreadOnly, sel};
     use objc2_app_kit::{
-        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent, NSEventMask,
-        NSEventType, NSMenu, NSMenuItem, NSSecureTextField, NSTextField, NSWindow,
+        NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSButton, NSEvent,
+        NSEventMask, NSEventType, NSMenu, NSMenuItem, NSSecureTextField, NSTextField, NSWindow,
         NSWindowStyleMask,
     };
     use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSTimer};
@@ -73,6 +73,11 @@ mod field {
         for field in &fields {
             content.addSubview(field);
         }
+        let button = NSButton::initWithFrame(
+            NSButton::alloc(mtm),
+            NSRect::new(NSPoint::new(20.0, 0.0), NSSize::new(80.0, 18.0)),
+        );
+        content.addSubview(&button);
         window.makeKeyAndOrderFront(None);
         // Cmd+A works only through a menu.
         let (bar, top, edit) = (NSMenu::new(mtm), NSMenuItem::new(mtm), NSMenu::new(mtm));
@@ -98,12 +103,16 @@ mod field {
                 written.replace(now);
             }
         });
-        let log = RcBlock::new(|event: std::ptr::NonNull<NSEvent>| {
+        let log = RcBlock::new(move |event: std::ptr::NonNull<NSEvent>| {
             // SAFETY: AppKit passes a valid event.
             let e = unsafe { event.as_ref() };
             if e.r#type() == NSEventType::KeyDown {
                 let text = e.characters().map(|t| t.to_string());
                 eprintln!("field got {text:?}, flags {:#x}", e.modifierFlags().0);
+                if e.keyCode() == super::driver::FOCUS_BUTTON {
+                    window.makeFirstResponder(Some(&button));
+                    return std::ptr::null_mut();
+                }
             } else {
                 eprintln!("field got flags {:#x}", e.modifierFlags().0);
             }
@@ -217,6 +226,8 @@ mod driver {
     const KEY_A: u16 = 0;
     const KEY_C: u16 = 8;
     const KEY_D: u16 = 2;
+    /// F5 moves the focus of the test app to its button.
+    pub const FOCUS_BUTTON: u16 = 96;
     const BACKSPACE: u16 = 51;
     const TAB: u16 = 48;
     const ESCAPE: u16 = 53;
@@ -522,6 +533,7 @@ mod driver {
             if look == "light" {
                 part("dictation", || dictation(&start(), &ours));
                 part("focus", || focus(&start(), &ours, &other));
+                part("no-text-field", || no_text_field(&ours));
                 part("escape", || escape(&start(), &ours));
                 part("menu-shortcut", || shortcut_in_menu(&start(), &ours));
             }
@@ -661,6 +673,48 @@ mod driver {
         assert_eq!((ours.text(0), ours.text(2)), (String::new(), String::new()));
         assert_eq!(app.count("inserted"), 1);
         passed("a password field after the recording: nothing is typed");
+    }
+
+    /// The words must not vanish if there is nothing to type them into.
+    fn no_text_field(ours: &Fields) {
+        let nowhere = |app: &Voxrilo, place: &str| {
+            ours.clear(1);
+            ours.clear(0);
+            if place == "button" {
+                press(&[], FOCUS_BUTTON);
+            } else {
+                // The desktop, away from the windows and icons.
+                click(480.0, 480.0);
+            }
+            sleep(ms(500));
+            app.dictate(ms(4000));
+        };
+        for place in ["button", "desktop"] {
+            let app = Voxrilo::start(place, "sounds = false\n");
+            nowhere(&app, place);
+            app.wait_for("not-inserted", 1);
+            sleep(ms(600));
+            picture(&format!("card-no-field-{place}"), None);
+            assert!(app.window(POP_UP).is_some(), "no card");
+            assert_eq!((ours.text(0), app.count("inserted")), (String::new(), 0));
+            passed(&format!("the words stay on a card: {place}"));
+        }
+
+        let app = Voxrilo::start("held", "sounds = false\ntyping = \"as-i-speak\"\n");
+        ours.clear(0);
+        press(&[], FOCUS_BUTTON);
+        sleep(ms(500));
+        app.shortcut();
+        app.wait_for("listening", 1);
+        sleep(ms(9000));
+        assert_eq!((ours.text(0), app.count("typed")), (String::new(), 0));
+        ours.focus(0);
+        // The recording ends by itself, with the pause after the speech.
+        app.wait_for("recognized", 1);
+        sleep(ms(1500));
+        println!("held words: {}", ours.text(0));
+        assert_eq!(times(&ours.text(0)), 1);
+        passed("words spoken without a text field are typed once there is one");
     }
 
     fn escape(app: &Voxrilo, ours: &Fields) {
