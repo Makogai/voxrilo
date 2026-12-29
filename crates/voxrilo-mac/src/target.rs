@@ -262,6 +262,13 @@ fn takes_text(element: &CFType, process: i32) -> bool {
     let role = attribute(element, "AXRole")
         .and_then(|v| v.downcast::<CFString>().ok())
         .map(|v| v.to_string());
+    eprintln!(
+        "DIAG role {role:?} desktop {} window {:?} value {} selection {}",
+        is_desktop(process),
+        front_window(process),
+        is_settable(element, "AXValue"),
+        is_settable(element, "AXSelectedText")
+    );
     match typing_into(role.as_deref().unwrap_or_default()) {
         Typing::Takes => true,
         Typing::IfEditable => {
