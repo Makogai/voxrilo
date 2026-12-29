@@ -15,6 +15,7 @@ VIAddVersionKey "ProductName" "Voxrilo"
 VIAddVersionKey "FileDescription" "Voxrilo Setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "LegalCopyright" "Makogai"
 
 Section
   InitPluginsDir
