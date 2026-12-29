@@ -1,0 +1,36 @@
+name: Diagnose
+on:
+  push:
+    branches: [macos]
+permissions:
+  contents: read
+concurrency:
+  group: diagnose-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+        copy: [1, 2, 3]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sh scripts/package-macos.sh
+      - name: No folder names of the build computer in the program
+        run: "! strings - dist/Voxrilo.app/Contents/MacOS/voxrilo | grep -F \"$HOME\""
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ggml-base-q5_1.bin
+          key: ggml-base-q5_1-422f1ae4
+      - name: Get the Fast speech model
+        run: |
+          [ -f ggml-base-q5_1.bin ] || curl -fsSLO https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin
+          echo "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898  ggml-base-q5_1.bin" | shasum -a 256 -c
+      - name: Use the app like a person
+        run: cargo test -p voxrilo-mac --test end_to_end --locked -- --ignored
+        env:
+          VOXRILO_MODEL: ${{ github.workspace }}/ggml-base-q5_1.bin
+          SCREENSHOTS: ${{ github.workspace }}/screenshots
+      - run: cargo clippy -p voxrilo-mac --all-targets --locked
