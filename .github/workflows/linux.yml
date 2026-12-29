@@ -6,7 +6,8 @@ permissions:
   contents: read
 concurrency:
   group: linux-${{ github.ref }}
-  cancel-in-progress: true
+  # A cancelled run would show as failing on the project page.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   check:
     runs-on: ubuntu-22.04
