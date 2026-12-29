@@ -1,0 +1,39 @@
+# Uses the app like a person: real windows, real keys, recorded speech.
+name: Windows
+on:
+  push:
+    branches: [main, windows]
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  # A cancelled run would show as failing on the project page.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+jobs:
+  desktop:
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    env:
+      MODELS: https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models
+          key: ggml-base-q5_1-422f1ae4-ggml-small-q8_0-49c8fb02
+      - name: Get the Fast and Balanced speech models
+        run: |
+          mkdir -p models && cd models
+          for file in ggml-base-q5_1.bin ggml-small-q8_0.bin; do
+            [ -f "$file" ] || curl -fsSLO "$MODELS/$file"
+          done
+          echo "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898  ggml-base-q5_1.bin
+          49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f  ggml-small-q8_0.bin" | sha256sum -c
+          mkdir -p "$LOCALAPPDATA/Voxrilo"
+          cp -r . "$LOCALAPPDATA/Voxrilo/models"
+      - run: sh scripts/fetch-whisper.sh
+      - run: cargo test --release -p voxrilo --test end_to_end --no-default-features --locked --no-run
+      - name: Use the app like a person
+        run: cargo test --release -p voxrilo --test end_to_end --no-default-features --locked -- --ignored --nocapture --test-threads=1
