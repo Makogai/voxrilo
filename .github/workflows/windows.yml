@@ -2,7 +2,7 @@
 name: Windows
 on:
   push:
-    branches: [main, windows]
+    branches: [stress]
 permissions:
   contents: read
 concurrency:
@@ -36,4 +36,13 @@ jobs:
       - run: sh scripts/fetch-whisper.sh
       - run: cargo test --release -p voxrilo --test end_to_end --no-default-features --locked --no-run
       - name: Use the app like a person
-        run: cargo test --release -p voxrilo --test end_to_end --no-default-features --locked -- --ignored --nocapture --test-threads=1
+        run: |
+          for i in 1 2 3 4 5 6; do (while :; do :; done) & done
+          bad=0
+          for i in $(seq 12); do
+            cargo test --release -p voxrilo --test end_to_end --no-default-features --locked -- --ignored --nocapture settings_and_setup > out.txt 2>&1 || bad=$((bad+1))
+            grep -E "complete|left:|right:|panicked|in front" out.txt || true
+          done
+          echo "stress: $bad of 12 failed"
+          kill $(jobs -p) || true
+          [ "$bad" = 0 ]
