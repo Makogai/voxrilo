@@ -243,13 +243,17 @@ mod driver {
     }
 
     fn press(modifiers: &[(u16, CGEventFlags)], code: u16) {
+        press_during(modifiers, code, || sleep(ms(40)));
+    }
+
+    fn press_during(modifiers: &[(u16, CGEventFlags)], code: u16, work: impl FnOnce()) {
         let mut flags = CGEventFlags::empty();
         for (key_code, flag) in modifiers {
             flags |= *flag;
             key(*key_code, true, flags);
         }
         key(code, true, flags);
-        sleep(ms(40));
+        work();
         key(code, false, flags);
         for (key_code, flag) in modifiers.iter().rev() {
             flags.remove(*flag);
@@ -428,9 +432,16 @@ mod driver {
         }
 
         fn wait_for(&self, step: &str, times: usize) {
-            until(&format!("`{step}`, time {times}"), || {
-                (self.count(step) >= times).then_some(())
-            });
+            let end = Instant::now() + LIMIT;
+            while self.count(step) < times {
+                let steps = self.steps();
+                let last = &steps[steps.len().saturating_sub(12)..];
+                assert!(
+                    Instant::now() < end,
+                    "waited too long for `{step}`, time {times}, after {last:?}"
+                );
+                sleep(ms(5));
+            }
         }
 
         fn shortcut(&self) {
@@ -532,6 +543,7 @@ mod driver {
             part("password", || password(&start(), &ours, look));
             if look == "light" {
                 part("dictation", || dictation(&start(), &ours));
+                part("late-release", || late_release(&start(), &ours));
                 part("focus", || focus(&start(), &ours, &other));
                 part("no-text-field", || no_text_field(&ours));
                 part("escape", || escape(&start(), &ours));
@@ -591,6 +603,31 @@ mod driver {
         report(&app.steps());
         assert_eq!(found, [1, 2, 1, 1]);
         passed("text arrives exactly once and replaces the selection");
+    }
+
+    /// A busy computer notices the release of the shortcut late. The tap must
+    /// not count as holding it, which would end the recording.
+    fn late_release(app: &Voxrilo, ours: &Fields) {
+        let signal = |name: &str| {
+            let id = app.process.to_string();
+            let sent = Command::new("/bin/kill").args([name, &id]).status();
+            assert!(sent.unwrap().success());
+        };
+        ours.clear(0);
+        press_during(&[CONTROL, OPTION], KEY_D, || {
+            sleep(ms(100));
+            signal("-STOP");
+        });
+        sleep(ms(700));
+        signal("-CONT");
+        app.wait_for("listening", 1);
+        sleep(ms(4000));
+        assert_eq!(app.count("recorded"), 0, "the recording ended by itself");
+        app.shortcut();
+        app.wait_for("inserted", 1);
+        sleep(ms(400));
+        assert_eq!(times(&ours.text(0)), 1);
+        passed("a tap stays a tap while the computer is busy");
     }
 
     /// A real app, with formatted text.
@@ -686,7 +723,7 @@ mod driver {
                 // The desktop, away from the windows and icons.
                 click(480.0, 480.0);
             }
-            sleep(ms(500));
+            sleep(ms(1000));
             app.dictate(ms(4000));
         };
         for place in ["button", "desktop"] {
@@ -698,6 +735,11 @@ mod driver {
             assert!(app.window(POP_UP).is_some(), "no card");
             assert_eq!((ours.text(0), app.count("inserted")), (String::new(), 0));
             passed(&format!("the words stay on a card: {place}"));
+            if place == "desktop" {
+                // The first click moved all windows aside.
+                click(480.0, 480.0);
+                sleep(ms(1000));
+            }
         }
 
         let app = Voxrilo::start("held", "sounds = false\ntyping = \"as-i-speak\"\n");

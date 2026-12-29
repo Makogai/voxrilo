@@ -99,33 +99,6 @@ fn work(jobs: &Receiver<Job>, on_result: impl Fn(u64, Result<Transcript, EngineE
                         .and_then(|m| m.transcribe(&r.samples, &r.language, r.threads, &r.abort))
                 };
                 let mut result = transcribe(r.model.clone());
-                if r.samples.len() > 60_000 && matches!(&result, Ok(t) if t.text.len() < 25) {
-                    let loud: Vec<i32> = r
-                        .samples
-                        .chunks(8000)
-                        .map(|c| {
-                            ((c.iter().map(|s| s * s).sum::<f32>() / c.len() as f32).sqrt()
-                                * 1000.0) as i32
-                        })
-                        .collect();
-                    eprintln!("DIAG BAD {} ms, loudness {loud:?}", r.samples.len() / 16);
-                    eprintln!("DIAG BAD {:?}", result.as_ref().map(|r| &r.text));
-                    for _ in 0..3 {
-                        eprintln!(
-                            "DIAG again {:?}",
-                            transcribe(r.model.clone()).map(|r| r.text)
-                        );
-                    }
-                    let mut plain = Whisper::load(&r.model.path, false).unwrap();
-                    let again = plain.transcribe(&r.samples, &r.language, 3, &r.abort);
-                    eprintln!("DIAG cpu {:?}", again.map(|r| r.text));
-                } else if matches!(&result, Ok(t) if t.text.len() < 25) {
-                    eprintln!(
-                        "DIAG SHORT {} ms {:?}",
-                        r.samples.len() / 16,
-                        result.as_ref().map(|r| &r.text)
-                    );
-                }
                 if r.model.graphics_card && matches!(result, Err(EngineError::Failed(_))) {
                     // The card may be lost or full. The sentence must not be.
                     result = transcribe(ModelChoice {

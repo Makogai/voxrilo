@@ -204,6 +204,8 @@ struct App {
     pending: Option<PendingInsert>,
     last_text: String,
     offered: String,
+    /// When the shortcut was last seen down.
+    held_until: Instant,
     /// The user was told that the system does not let Voxrilo type yet.
     told_to_allow: bool,
     /// The offered text was never typed anywhere.
@@ -367,6 +369,7 @@ impl App {
             pending: None,
             last_text: String::new(),
             offered: String::new(),
+            held_until: Instant::now(),
             told_to_allow: false,
             undelivered: false,
             kept: String::new(),
@@ -416,6 +419,7 @@ impl App {
             UiEvent::Wake => self.read_news(),
             UiEvent::Hotkey(HOTKEY_DICTATE) => {
                 self.trace.step("shortcut");
+                self.held_until = Instant::now();
                 self.window.start_timer(TIMER_RELEASE, 15);
                 // The words belong to the app behind the menu.
                 leave_menu();
@@ -423,9 +427,13 @@ impl App {
             }
             UiEvent::Hotkey(_) => self.dispatch(Event::CancelRequested),
             UiEvent::Timer(TIMER_RELEASE) => {
-                if !self.shortcut.is_held() {
+                if self.shortcut.is_held() {
+                    self.held_until = Instant::now();
+                } else {
                     self.window.stop_timer(TIMER_RELEASE);
-                    self.dispatch(Event::ShortcutReleased);
+                    // On a busy computer the release is noticed late. A tap must
+                    // not count as holding then, which would end the recording.
+                    self.dispatch_at(Event::ShortcutReleased, self.held_until);
                 }
             }
             UiEvent::Timer(TIMER_INSERT) => self.try_insert(),
@@ -502,7 +510,11 @@ impl App {
     }
 
     fn dispatch(&mut self, event: Event) {
-        for action in self.controller.handle(event, Instant::now()) {
+        self.dispatch_at(event, Instant::now());
+    }
+
+    fn dispatch_at(&mut self, event: Event, when: Instant) {
+        for action in self.controller.handle(event, when) {
             self.perform(action);
         }
         let state = self.controller.state();
