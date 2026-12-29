@@ -71,7 +71,6 @@ impl Recognizer {
 }
 
 fn work(jobs: &Receiver<Job>, on_result: impl Fn(u64, Result<Transcript, EngineError>)) {
-    let born = Instant::now();
     let mut loaded: Option<(ModelChoice, Whisper)> = None;
     let mut unload_at: Option<Instant> = None;
     loop {
@@ -89,9 +88,7 @@ fn work(jobs: &Receiver<Job>, on_result: impl Fn(u64, Result<Transcript, EngineE
             Ok(Job::Warm(model)) => {
                 unload_at = None;
                 // A failure is reported when the text is due.
-                eprintln!("DIAG {:?} warm", born.elapsed());
                 let _ = ensure(&mut loaded, model);
-                eprintln!("DIAG {:?} warm done", born.elapsed());
             }
             Ok(Job::Release(keep)) => {
                 unload_at = loaded.as_ref().map(|_| Instant::now() + keep);
@@ -102,42 +99,6 @@ fn work(jobs: &Receiver<Job>, on_result: impl Fn(u64, Result<Transcript, EngineE
                         .and_then(|m| m.transcribe(&r.samples, &r.language, r.threads, &r.abort))
                 };
                 let mut result = transcribe(r.model.clone());
-                eprintln!(
-                    "DIAG {:?} job {id}: {} ms, {:?}",
-                    born.elapsed(),
-                    r.samples.len() / 16,
-                    result.as_ref().map(|r| &r.text)
-                );
-                if r.samples.len() > 60_000 && matches!(&result, Ok(t) if t.text.len() < 25) {
-                    let loud: Vec<i32> = r
-                        .samples
-                        .chunks(8000)
-                        .map(|c| {
-                            ((c.iter().map(|s| s * s).sum::<f32>() / c.len() as f32).sqrt()
-                                * 1000.0) as i32
-                        })
-                        .collect();
-                    eprintln!("DIAG BAD loudness {loud:?}");
-                    let _ = std::fs::write(
-                        "/tmp/bad.f32",
-                        r.samples
-                            .iter()
-                            .flat_map(|s| s.to_le_bytes())
-                            .collect::<Vec<_>>(),
-                    );
-                    for _ in 0..3 {
-                        eprintln!(
-                            "DIAG again {:?}",
-                            transcribe(r.model.clone()).map(|r| r.text)
-                        );
-                    }
-                    let mut plain = Whisper::load(&r.model.path, false).unwrap();
-                    let again = plain.transcribe(&r.samples, &r.language, 3, &r.abort);
-                    eprintln!("DIAG cpu {:?}", again.map(|r| r.text));
-                    let mut fresh = Whisper::load(&r.model.path, true).unwrap();
-                    let again = fresh.transcribe(&r.samples, &r.language, 3, &r.abort);
-                    eprintln!("DIAG fresh {:?}", again.map(|r| r.text));
-                }
                 if r.model.graphics_card && matches!(result, Err(EngineError::Failed(_))) {
                     // The card may be lost or full. The sentence must not be.
                     result = transcribe(ModelChoice {
