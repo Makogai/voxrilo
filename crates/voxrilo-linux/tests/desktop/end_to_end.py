@@ -218,13 +218,14 @@ def test_words_survive_without_a_text_field():
             assert app.count("typed") == 0, toolkit
             field.focus()
             app.wait_for("typed")
-            app.wait_for("listening")
             time.sleep(3)
             press(SHORTCUT)
-            app.wait_for("inserted")
-            time.sleep(0.3)
+            # Nothing is left to insert if every word was typed already.
+            app.wait_for("recognized")
+            time.sleep(0.5)
             assert field.text().startswith("And so"), (toolkit, field.text())
             assert field.text().count(SPECIAL) == 1, (toolkit, field.text())
+            print(f"    {field.text()}")
 
 
 def test_escape_discards():
