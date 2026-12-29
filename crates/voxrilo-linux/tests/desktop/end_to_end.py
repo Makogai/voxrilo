@@ -246,10 +246,12 @@ def test_the_indicator_is_on_every_screen():
             middles = sorted(int(p["X"]) + int(p["WIDTH"]) // 2 for p in places)
             assert len(middles) == 2, places
             assert abs(middles[0] - 360) < 3 and abs(middles[1] - 1080) < 3, places
+            # Until the expected words were spoken.
+            time.sleep(3)
             press(SHORTCUT)
             app.wait_for("inserted")
             wait("no indicator", lambda: not shown(), 3)
-            assert field.text().count(SPECIAL) == 1
+            assert field.text().count(SPECIAL) == 1, field.text()
     finally:
         for name in halves:
             run("xrandr", "--delmonitor", name)
