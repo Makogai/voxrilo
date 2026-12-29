@@ -4,8 +4,8 @@ use objc2_core_foundation::{
     CFArray, CFDictionary, CFHash, CFNumber, CFRetained, CFString, CFType, CGPoint, CGRect,
 };
 use objc2_core_graphics::{
-    CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption,
-    kCGWindowBounds, kCGWindowLayer, kCGWindowNumber, kCGWindowOwnerPID,
+    CGEvent, CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo,
+    CGWindowListOption, kCGWindowBounds, kCGWindowLayer, kCGWindowNumber, kCGWindowOwnerPID,
 };
 use std::{
     ptr::{self, NonNull},
@@ -33,7 +33,8 @@ impl Target {
         let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
         let process = app.processIdentifier();
         // An app without a window still counts. Number 0 is never used.
-        let (window, middle) = front_window(process).unwrap_or((0, CGPoint::ZERO));
+        // For such an app, and for the desktop, the mouse tells the display.
+        let (window, middle) = front_window(process).unwrap_or_else(|| (0, mouse()));
         Some(Self {
             process,
             window,
@@ -41,8 +42,8 @@ impl Target {
         })
     }
 
-    /// The middle of the window, which tells the display it is on. Counted
-    /// from the top left of the main display.
+    /// The middle of the window, or else the mouse, which tells the display.
+    /// Counted from the top left of the main display.
     pub fn window(&self) -> CGPoint {
         self.middle
     }
@@ -55,6 +56,10 @@ impl Target {
     pub fn process(&self) -> i32 {
         self.process
     }
+}
+
+fn mouse() -> CGPoint {
+    CGEvent::location(CGEvent::new(None).as_deref())
 }
 
 /// Number and middle of the frontmost ordinary window of an app. Neither needs
@@ -250,32 +255,25 @@ fn typing_into(role: &str) -> Typing {
     }
 }
 
-/// Finder without a window: the desktop has the focus.
-fn is_desktop(process: i32) -> bool {
+/// Finder describes the few text fields it has. The rest of it, such as the
+/// desktop and the tips shown there, takes no text.
+fn is_finder(process: i32) -> bool {
     let app = NSRunningApplication::runningApplicationWithProcessIdentifier(process);
     app.and_then(|a| a.bundleIdentifier())
         .is_some_and(|id| id.to_string() == "com.apple.finder")
-        && front_window(process).is_none()
 }
 
 fn takes_text(element: &CFType, process: i32) -> bool {
     let role = attribute(element, "AXRole")
         .and_then(|v| v.downcast::<CFString>().ok())
         .map(|v| v.to_string());
-    eprintln!(
-        "DIAG role {role:?} desktop {} window {:?} value {} selection {}",
-        is_desktop(process),
-        front_window(process),
-        is_settable(element, "AXValue"),
-        is_settable(element, "AXSelectedText")
-    );
     match typing_into(role.as_deref().unwrap_or_default()) {
         Typing::Takes => true,
         Typing::IfEditable => {
             is_settable(element, "AXValue") || is_settable(element, "AXSelectedText")
         }
         Typing::Never => false,
-        Typing::Unknown => !is_desktop(process),
+        Typing::Unknown => !is_finder(process),
     }
 }
 
@@ -298,7 +296,7 @@ fn focused_field() -> Option<Field> {
             id: Vec::new(),
             is_password: secure,
             takes_text: !attribute(&system, "AXFocusedApplication")
-                .is_some_and(|app| is_desktop(process_of(&app))),
+                .is_some_and(|app| is_finder(process_of(&app))),
         });
     };
     let marked_secure = attribute(&element, "AXSubrole")
