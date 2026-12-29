@@ -57,6 +57,8 @@ pub enum Event {
 pub enum InsertOutcome {
     Inserted,
     TargetChanged,
+    /// The focus is on something that takes no text, such as the desktop.
+    NoTextField,
     SecureField,
     /// The target runs with higher privileges than Voxrilo.
     Elevated,

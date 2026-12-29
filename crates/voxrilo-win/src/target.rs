@@ -19,12 +19,27 @@ use windows::Win32::{
         },
     },
     UI::{
-        Accessibility::{CUIAutomation8, IUIAutomation2, IUIAutomationElement},
+        Accessibility::{
+            CUIAutomation8, IUIAutomation2, IUIAutomationCacheRequest, IUIAutomationElement,
+            IUIAutomationValuePattern, UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID,
+            UIA_CalendarControlTypeId, UIA_CheckBoxControlTypeId, UIA_ClassNamePropertyId,
+            UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
+            UIA_EditControlTypeId, UIA_HeaderControlTypeId, UIA_HeaderItemControlTypeId,
+            UIA_HyperlinkControlTypeId, UIA_ImageControlTypeId, UIA_IsPasswordPropertyId,
+            UIA_ListControlTypeId, UIA_ListItemControlTypeId, UIA_MenuBarControlTypeId,
+            UIA_MenuControlTypeId, UIA_MenuItemControlTypeId, UIA_ProgressBarControlTypeId,
+            UIA_RadioButtonControlTypeId, UIA_RuntimeIdPropertyId, UIA_ScrollBarControlTypeId,
+            UIA_SliderControlTypeId, UIA_SplitButtonControlTypeId, UIA_StatusBarControlTypeId,
+            UIA_TabControlTypeId, UIA_TabItemControlTypeId, UIA_TitleBarControlTypeId,
+            UIA_ToolBarControlTypeId, UIA_TreeControlTypeId, UIA_TreeItemControlTypeId,
+            UIA_ValueIsReadOnlyPropertyId, UIA_ValuePatternId,
+        },
         WindowsAndMessaging::{
             GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId,
         },
     },
 };
+use windows::core::Result;
 
 /// The window and control that had the keyboard focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +81,11 @@ impl Target {
 
     pub fn process(&self) -> u32 {
         self.process
+    }
+
+    /// Unlike `==`, true for another control of the window as well.
+    pub fn shares_window(&self, other: &Self) -> bool {
+        self.window == other.window
     }
 }
 
@@ -116,6 +136,8 @@ pub struct Field {
     /// Identifies the element while it exists; empty if the app gives none.
     pub id: Vec<i32>,
     pub is_password: bool,
+    /// False only if typed text would certainly vanish.
+    pub takes_text: bool,
 }
 
 /// Asks UI Automation about the focused field on its own thread. The question
@@ -149,10 +171,15 @@ impl FieldWatcher {
                         let _ = automation.SetTransactionTimeout(1000);
                     }
                 }
+                // SAFETY: COM calls on the thread that created the object.
+                let questions = automation.and_then(|a| unsafe { Ok((questions(&a)?, a)) });
                 for ticket in incoming {
-                    let field = automation.as_ref().ok().and_then(|a| {
-                        // SAFETY: COM calls on the thread that created the object.
-                        unsafe { a.GetFocusedElement().ok().and_then(|e| describe(&e)) }
+                    let field = questions.as_ref().ok().and_then(|(questions, a)| {
+                        // SAFETY: as above.
+                        unsafe {
+                            let element = a.GetFocusedElementBuildCache(questions).ok()?;
+                            describe(&element)
+                        }
                     });
                     if outgoing.send((ticket, field)).is_err() {
                         return;
@@ -174,10 +201,31 @@ impl FieldWatcher {
     }
 }
 
+/// All that `describe` reads, so that the app is asked only once. Each question
+/// may wait until the app has time.
+unsafe fn questions(automation: &IUIAutomation2) -> Result<IUIAutomationCacheRequest> {
+    // SAFETY: plain setters on a new object.
+    unsafe {
+        let questions = automation.CreateCacheRequest()?;
+        for property in [
+            UIA_IsPasswordPropertyId,
+            UIA_RuntimeIdPropertyId,
+            UIA_ClassNamePropertyId,
+            UIA_ControlTypePropertyId,
+            UIA_ValueIsReadOnlyPropertyId,
+        ] {
+            questions.AddProperty(property)?;
+        }
+        questions.AddPattern(UIA_ValuePatternId)?;
+        Ok(questions)
+    }
+}
+
+/// `element` comes with the answers to `questions`.
 unsafe fn describe(element: &IUIAutomationElement) -> Option<Field> {
     // SAFETY: the array is owned by us and destroyed once.
     unsafe {
-        let is_password = element.CurrentIsPassword().ok()?.as_bool();
+        let is_password = element.CachedIsPassword().ok()?.as_bool();
         let id = match element.GetRuntimeId() {
             Ok(array) => {
                 let id = read_ints(array).unwrap_or_default();
@@ -186,9 +234,70 @@ unsafe fn describe(element: &IUIAutomationElement) -> Option<Field> {
             }
             Err(_) => Vec::new(),
         };
-        Some(Field { id, is_password })
+        Some(Field {
+            id,
+            is_password,
+            takes_text: takes_text(element),
+        })
     }
 }
+
+/// Apps that draw everything themselves describe their fields poorly, so
+/// anything unknown counts as a text field.
+unsafe fn takes_text(element: &IUIAutomationElement) -> bool {
+    // SAFETY: plain queries.
+    unsafe {
+        let class = element.CachedClassName().unwrap_or_default().to_string();
+        if ["Progman", "WorkerW", "Shell_TrayWnd"].contains(&class.as_str()) {
+            return false;
+        }
+        let Ok(kind) = element.CachedControlType() else {
+            return true;
+        };
+        if NEVER_TEXT.contains(&kind) {
+            return false;
+        }
+        // A web page is a document that cannot be edited.
+        let may_be_fixed = [
+            UIA_DocumentControlTypeId,
+            UIA_EditControlTypeId,
+            UIA_ComboBoxControlTypeId,
+        ];
+        !may_be_fixed.contains(&kind)
+            || !element
+                .GetCachedPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                .and_then(|value| value.CachedIsReadOnly())
+                .is_ok_and(|fixed| fixed.as_bool())
+    }
+}
+
+/// Table cells are missing here, since spreadsheets take text in them.
+const NEVER_TEXT: [UIA_CONTROLTYPE_ID; 24] = [
+    UIA_ButtonControlTypeId,
+    UIA_CalendarControlTypeId,
+    UIA_CheckBoxControlTypeId,
+    UIA_HeaderControlTypeId,
+    UIA_HeaderItemControlTypeId,
+    UIA_HyperlinkControlTypeId,
+    UIA_ImageControlTypeId,
+    UIA_ListControlTypeId,
+    UIA_ListItemControlTypeId,
+    UIA_MenuBarControlTypeId,
+    UIA_MenuControlTypeId,
+    UIA_MenuItemControlTypeId,
+    UIA_ProgressBarControlTypeId,
+    UIA_RadioButtonControlTypeId,
+    UIA_ScrollBarControlTypeId,
+    UIA_SliderControlTypeId,
+    UIA_SplitButtonControlTypeId,
+    UIA_StatusBarControlTypeId,
+    UIA_TabControlTypeId,
+    UIA_TabItemControlTypeId,
+    UIA_TitleBarControlTypeId,
+    UIA_ToolBarControlTypeId,
+    UIA_TreeControlTypeId,
+    UIA_TreeItemControlTypeId,
+];
 
 unsafe fn read_ints(array: *const SAFEARRAY) -> Option<Vec<i32>> {
     // SAFETY: indexes stay within the bounds the array reports.

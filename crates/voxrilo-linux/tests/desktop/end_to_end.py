@@ -208,6 +208,26 @@ def test_changed_focus_types_nothing():
             field.clear()
 
 
+def test_words_survive_without_a_text_field():
+    for toolkit in ("gtk3", "gtk4", "qt5"):
+        with Voxrilo('typing = "as-i-speak"\n' + CONFIG) as app, Field(toolkit) as field:
+            field.focus("password")
+            press("Tab")
+            press(SHORTCUT)
+            app.wait_for("not-inserted")
+            assert app.count("typed") == 0, toolkit
+            field.focus()
+            app.wait_for("typed")
+            time.sleep(3)
+            press(SHORTCUT)
+            # Nothing is left to insert if every word was typed already.
+            app.wait_for("recognized")
+            time.sleep(0.5)
+            assert field.text().startswith("And so"), (toolkit, field.text())
+            assert field.text().count(SPECIAL) == 1, (toolkit, field.text())
+            print(f"    {field.text()}")
+
+
 def test_escape_discards():
     with Voxrilo() as app, Field("gtk3") as field:
         press(SHORTCUT)

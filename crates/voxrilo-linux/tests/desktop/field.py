@@ -1,7 +1,8 @@
 """An app of its own with a text field, a password field and a button.
 
 Usage: field.py gtk3|gtk4|qt5 OUTPUT. Writes both contents to OUTPUT as JSON
-whenever they change. Alt+T, Alt+P move the focus to the fields.
+whenever they change. Alt+T, Alt+P move the focus to the fields, and Tab from
+there to the button.
 """
 import json
 import os
@@ -37,6 +38,8 @@ if toolkit in ("gtk3", "gtk4"):
             label = Gtk.Label(label="_" + name.title(), use_underline=True, mnemonic_widget=entry)
             for widget in (label, entry):
                 box.append(widget) if toolkit == "gtk4" else box.add(widget)
+        button = Gtk.Button(label="Button")
+        box.append(button) if toolkit == "gtk4" else box.add(button)
         window.set_child(box) if toolkit == "gtk4" else window.add(box)
         window.set_title("Field " + toolkit)
 
@@ -59,7 +62,7 @@ if toolkit in ("gtk3", "gtk4"):
         app.connect("activate", start)
         app.run([])
 else:
-    from PyQt5.QtWidgets import QApplication, QFormLayout, QLineEdit, QWidget
+    from PyQt5.QtWidgets import QApplication, QFormLayout, QLineEdit, QPushButton, QWidget
 
     app = QApplication([])
     window = QWidget()
@@ -72,6 +75,7 @@ else:
             line.setEchoMode(QLineEdit.Password)
         line.textChanged.connect(lambda text, name=name: changed(name, text))
         form.addRow("&" + name.title(), line)
+    form.addRow(QPushButton("Button"))
     window.show()
     changed("text", "")
     app.exec()
