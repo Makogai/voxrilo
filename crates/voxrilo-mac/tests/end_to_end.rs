@@ -514,48 +514,6 @@ mod driver {
         fs::create_dir_all(&folder).unwrap();
         let ours = Fields::open(&folder, "first", 40.0, 420.0);
         let other = Fields::open(&folder, "second", 520.0, 420.0);
-        for i in 0..14 {
-            let clear = "find \"$(getconf DARWIN_USER_CACHE_DIR)\" -maxdepth 2 -name 'com.apple.metal*' -exec rm -rf {} + 2>/dev/null; true";
-            if i % 3 != 2 {
-                Command::new("/bin/sh")
-                    .args(["-c", clear])
-                    .status()
-                    .unwrap();
-            }
-            let load = [0, 2, 6][i % 3];
-            println!("== try {i}, load {load}");
-            let name = format!("diag{i}");
-            {
-                let app = Voxrilo::start(&name, "sounds = false\n");
-                app.shortcut();
-                app.wait_for("listening", 1);
-                sleep(ms(1500));
-            }
-            let mut busy: Vec<Child> = (0..load)
-                .map(|_| {
-                    Command::new("/usr/bin/yes")
-                        .stdout(std::process::Stdio::null())
-                        .spawn()
-                        .unwrap()
-                })
-                .collect();
-            part("diag", || {
-                let app = Voxrilo::start(&name, "sounds = false\n");
-                ours.clear(0);
-                app.dictate(ms(4000));
-                app.wait_for("inserted", 1);
-                sleep(ms(300));
-                println!("typed: {}", ours.text(0));
-                report(&app.steps());
-            });
-            for b in &mut busy {
-                let _ = b.kill();
-                let _ = b.wait();
-            }
-        }
-        if true {
-            return;
-        }
         for look in ["light", "dark"] {
             let config = format!("sounds = false\ntheme = \"{look}\"\n");
             let start = || Voxrilo::start(look, &config);
@@ -563,6 +521,9 @@ mod driver {
             part("password", || password(&start(), &ours, look));
             if look == "light" {
                 part("dictation", || dictation(&start(), &ours));
+                if true {
+                    return;
+                }
                 part("focus", || focus(&start(), &ours, &other));
                 part("escape", || escape(&start(), &ours));
                 part("menu-shortcut", || shortcut_in_menu(&start(), &ours));
