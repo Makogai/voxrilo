@@ -12,6 +12,14 @@ pub enum InsertError {
     Partial,
 }
 
+/// Windows lets every app type into others of the same rank.
+pub fn typing_allowed() -> bool {
+    true
+}
+
+/// Never needed; see `typing_allowed`.
+pub fn ask_to_allow_typing() {}
+
 /// Whether Ctrl, Alt, Shift or Win is down. Typing then would trigger commands
 /// in the target instead of inserting text.
 pub fn modifiers_down() -> bool {

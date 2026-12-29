@@ -4,6 +4,8 @@
 // The crate for this system. All of them offer the same interface.
 #[cfg(target_os = "linux")]
 extern crate voxrilo_linux as platform;
+#[cfg(target_os = "macos")]
+extern crate voxrilo_mac as platform;
 #[cfg(windows)]
 extern crate voxrilo_win as platform;
 

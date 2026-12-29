@@ -9,13 +9,13 @@ use crate::{
 };
 use platform::{
     Card, CardButton, Field, FieldWatcher, HiddenWindow, MenuItem, Overlay, Phase, SingleInstance,
-    Sound, Target, Tray, UiEvent, Waker, ask_before_uninstall, autostart_enabled, copy_text,
-    data_folder,
+    Sound, Target, Tray, UiEvent, Waker, ask_before_uninstall, ask_to_allow_typing,
+    autostart_enabled, copy_text, data_folder,
     hotkey::{CANDIDATES, ESCAPE_KEY, Registration, Shortcut, is_modifier_key},
     install, is_elevated_above_us, is_installed_copy, leave_menu, modifiers_down, open_with_shell,
     panel::{Panel, Widget},
     prepare_process, quit_running_copy, return_to_app, run_message_loop, set_autostart,
-    set_light_theme, type_text, update_menu, words,
+    set_light_theme, type_text, typing_allowed, update_menu, words,
 };
 use std::{
     error::Error,
@@ -80,6 +80,7 @@ mod button {
     pub const INSERT: u32 = 2;
     pub const COPY: u32 = 3;
     pub const DOWNLOAD: u32 = 4;
+    pub const ALLOW: u32 = 5;
 }
 
 /// News from other threads.
@@ -203,6 +204,10 @@ struct App {
     pending: Option<PendingInsert>,
     last_text: String,
     offered: String,
+    /// When the shortcut was last seen down.
+    held_until: Instant,
+    /// The user was told that the system does not let Voxrilo type yet.
+    told_to_allow: bool,
     /// The offered text was never typed anywhere.
     undelivered: bool,
     /// Undelivered text whose card made way for a new session.
@@ -364,6 +369,8 @@ impl App {
             pending: None,
             last_text: String::new(),
             offered: String::new(),
+            held_until: Instant::now(),
+            told_to_allow: false,
             undelivered: false,
             kept: String::new(),
             wanted_model: chosen_model(&settings),
@@ -412,6 +419,7 @@ impl App {
             UiEvent::Wake => self.read_news(),
             UiEvent::Hotkey(HOTKEY_DICTATE) => {
                 self.trace.step("shortcut");
+                self.held_until = Instant::now();
                 self.window.start_timer(TIMER_RELEASE, 15);
                 // The words belong to the app behind the menu.
                 leave_menu();
@@ -419,9 +427,13 @@ impl App {
             }
             UiEvent::Hotkey(_) => self.dispatch(Event::CancelRequested),
             UiEvent::Timer(TIMER_RELEASE) => {
-                if !self.shortcut.is_held() {
+                if self.shortcut.is_held() {
+                    self.held_until = Instant::now();
+                } else {
                     self.window.stop_timer(TIMER_RELEASE);
-                    self.dispatch(Event::ShortcutReleased);
+                    // On a busy computer the release is noticed late. A tap must
+                    // not count as holding then, which would end the recording.
+                    self.dispatch_at(Event::ShortcutReleased, self.held_until);
                 }
             }
             UiEvent::Timer(TIMER_INSERT) => self.try_insert(),
@@ -478,6 +490,17 @@ impl App {
                 self.offer_download();
                 return;
             }
+            if !self.told_to_allow && !typing_allowed() {
+                // Only once: without it, the text still appears on a card.
+                self.told_to_allow = true;
+                self.card(
+                    "Allow Voxrilo to type for you",
+                    "Turn on Voxrilo in the list that opens. Until then, your words \
+                     appear here for you to copy.",
+                    &[(button::ALLOW, "Allow"), (button::DISMISS, "Not now")],
+                );
+                return;
+            }
             if self.undelivered {
                 self.kept = std::mem::take(&mut self.offered);
             }
@@ -487,7 +510,11 @@ impl App {
     }
 
     fn dispatch(&mut self, event: Event) {
-        for action in self.controller.handle(event, Instant::now()) {
+        self.dispatch_at(event, Instant::now());
+    }
+
+    fn dispatch_at(&mut self, event: Event, when: Instant) {
+        for action in self.controller.handle(event, when) {
             self.perform(action);
         }
         let state = self.controller.state();
@@ -717,16 +744,20 @@ impl App {
                 self.look_again();
             }
             AudioEvent::Level(level) => drawn(self.overlay.set_level(level)),
+            // The recording is about to be handed over whole.
+            AudioEvent::Paused { .. } | AudioEvent::Resumed
+                if self.controller.state() != State::Listening =>
+            {
+                self.transcription.drop_draft();
+            }
             // Recognizing at each pause means the text is often ready by the
             // time the session ends.
             AudioEvent::Paused { samples, end } => {
-                if self.controller.state() == State::Listening {
-                    // The new job covers all that an unfinished look would.
-                    if self.live.as_mut().is_some_and(|l| l.look.take().is_some()) {
-                        self.drop_jobs();
-                    }
-                    self.recognize(samples, end);
+                // The new job covers all that an unfinished look would.
+                if self.live.as_mut().is_some_and(|l| l.look.take().is_some()) {
+                    self.drop_jobs();
                 }
+                self.recognize(samples, end);
             }
             AudioEvent::Snapshot(samples) => {
                 if self.controller.state() == State::Listening && self.live.is_some() {
@@ -735,10 +766,6 @@ impl App {
                         live.look = Some(job);
                     }
                 }
-            }
-            // The recording is about to be handed over whole.
-            AudioEvent::Resumed if self.controller.state() != State::Listening => {
-                self.transcription.drop_draft();
             }
             AudioEvent::Resumed => {
                 match self.transcription.resumed() {
@@ -1016,6 +1043,17 @@ impl App {
 
     fn offer(&mut self, text: String, reason: InsertOutcome) {
         let title = match reason {
+            InsertOutcome::Failed | InsertOutcome::Unverified if !typing_allowed() => {
+                let buttons = [
+                    (button::COPY, "Copy"),
+                    (button::ALLOW, "Allow typing"),
+                    (button::DISMISS, "Dismiss"),
+                ];
+                let title = "Voxrilo is not allowed to type yet";
+                self.card(title, text.trim_end(), &buttons);
+                self.offered = text;
+                return;
+            }
             InsertOutcome::TargetChanged => {
                 "Click where the text should go, then choose Insert here"
             }
@@ -1086,6 +1124,7 @@ impl App {
             button::INSERT => self.start_insert(InsertKind::Here, text),
             button::COPY => self.copy(&text),
             button::DOWNLOAD => self.start_download(self.wanted_model),
+            button::ALLOW => ask_to_allow_typing(),
             _ => {}
         }
     }
@@ -1328,6 +1367,7 @@ impl App {
             heard: self.heard,
             autostart: autostart_enabled(),
             installed: is_installed_copy(),
+            typing_allowed: typing_allowed(),
             message: &self.message,
         };
         match self.view {
@@ -1432,6 +1472,7 @@ impl App {
                 open_with_shell(&self.settings_path);
             }
             id::WEBSITE => open_with_shell(Path::new(WEBSITE)),
+            id::ALLOW_TYPING => ask_to_allow_typing(),
             id::SETUP => self.show_view(View::Setup(0)),
             id::RESET => {
                 let confirm = item(

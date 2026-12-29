@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/voxrilo-core", "crates/voxrilo-audio", "crates/voxrilo-asr", "crates/voxrilo-win", "crates/voxrilo-linux", "app"]
+members = ["crates/voxrilo-core", "crates/voxrilo-audio", "crates/voxrilo-asr", "crates/voxrilo-win", "crates/voxrilo-linux", "crates/voxrilo-mac", "app"]
 
 [workspace.package]
 version = "0.5.3"
@@ -14,6 +14,7 @@ voxrilo-audio = { path = "crates/voxrilo-audio" }
 voxrilo-asr = { path = "crates/voxrilo-asr", default-features = false }
 voxrilo-win = { path = "crates/voxrilo-win" }
 voxrilo-linux = { path = "crates/voxrilo-linux" }
+voxrilo-mac = { path = "crates/voxrilo-mac" }
 serde = { version = "1.0.230", features = ["derive"] }
 toml = "1.2.3"
 cpal = "0.18.2"

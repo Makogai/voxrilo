@@ -60,6 +60,14 @@ pub fn modifiers_down() -> bool {
     mask().is_some_and(|m| m & HELD != 0)
 }
 
+/// X11 lets every app type. On Wayland the desktop asks the user by itself.
+pub fn typing_allowed() -> bool {
+    true
+}
+
+/// Never needed; see `typing_allowed`.
+pub fn ask_to_allow_typing() {}
+
 /// Types `text` into the focused control, replacing any selection just as the
 /// keyboard would.
 pub fn type_text(text: &str) -> std::result::Result<(), InsertError> {

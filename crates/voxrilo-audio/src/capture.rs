@@ -396,6 +396,8 @@ fn open(source: Source, health: &Arc<Health>) -> Result<(Running, Consumer<f32>,
             .find(|d| d.description().is_ok_and(|d| d.name() == name))
     }
     .ok_or(AudioError::NoDevice)?;
+    #[cfg(target_os = "macos")]
+    crate::permission::ask()?;
     let supported = device.default_input_config()?;
     let format = supported.sample_format();
     let config = supported.config();

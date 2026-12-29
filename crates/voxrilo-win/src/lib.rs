@@ -20,7 +20,7 @@ pub mod words;
 pub use autostart::{autostart_enabled, set_autostart};
 pub use canvas::Rect;
 pub use clipboard::copy_text;
-pub use insert::{InsertError, modifiers_down, type_text};
+pub use insert::{InsertError, ask_to_allow_typing, modifiers_down, type_text, typing_allowed};
 pub use install::{install, is_installed_copy, uninstall};
 pub use menu::{leave_menu, return_to_app, update_menu};
 pub use overlay::{Card, CardButton, Overlay, Phase, set_light_theme};
