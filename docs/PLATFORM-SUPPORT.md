@@ -19,6 +19,10 @@
 - Apps that do not describe their text field are refused unless "When a field can't be
   checked" is changed, because a password field could not be recognized. The text is
   offered on a card.
+- Without a text field in focus, the words are offered on a card. Typing along starts as
+  soon as a text field in the same window gets the focus. Apps that draw everything
+  themselves, such as games, may not reveal that they take no text. What was said is then
+  still under "Show last text" in the menu.
 - While typing along, words are never corrected afterwards.
 
 ## Windows

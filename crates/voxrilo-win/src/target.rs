@@ -19,7 +19,19 @@ use windows::Win32::{
         },
     },
     UI::{
-        Accessibility::{CUIAutomation8, IUIAutomation2, IUIAutomationElement},
+        Accessibility::{
+            CUIAutomation8, IUIAutomation2, IUIAutomationElement, IUIAutomationValuePattern,
+            UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID, UIA_CalendarControlTypeId,
+            UIA_CheckBoxControlTypeId, UIA_ComboBoxControlTypeId, UIA_DocumentControlTypeId,
+            UIA_EditControlTypeId, UIA_HeaderControlTypeId, UIA_HeaderItemControlTypeId,
+            UIA_HyperlinkControlTypeId, UIA_ImageControlTypeId, UIA_ListControlTypeId,
+            UIA_ListItemControlTypeId, UIA_MenuBarControlTypeId, UIA_MenuControlTypeId,
+            UIA_MenuItemControlTypeId, UIA_ProgressBarControlTypeId, UIA_RadioButtonControlTypeId,
+            UIA_ScrollBarControlTypeId, UIA_SliderControlTypeId, UIA_SplitButtonControlTypeId,
+            UIA_StatusBarControlTypeId, UIA_TabControlTypeId, UIA_TabItemControlTypeId,
+            UIA_TitleBarControlTypeId, UIA_ToolBarControlTypeId, UIA_TreeControlTypeId,
+            UIA_TreeItemControlTypeId, UIA_ValuePatternId,
+        },
         WindowsAndMessaging::{
             GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId,
         },
@@ -66,6 +78,11 @@ impl Target {
 
     pub fn process(&self) -> u32 {
         self.process
+    }
+
+    /// Unlike `==`, true for another control of the window as well.
+    pub fn shares_window(&self, other: &Self) -> bool {
+        self.window == other.window
     }
 }
 
@@ -116,6 +133,8 @@ pub struct Field {
     /// Identifies the element while it exists; empty if the app gives none.
     pub id: Vec<i32>,
     pub is_password: bool,
+    /// False only if typed text would certainly vanish.
+    pub takes_text: bool,
 }
 
 /// Asks UI Automation about the focused field on its own thread. The question
@@ -186,9 +205,70 @@ unsafe fn describe(element: &IUIAutomationElement) -> Option<Field> {
             }
             Err(_) => Vec::new(),
         };
-        Some(Field { id, is_password })
+        Some(Field {
+            id,
+            is_password,
+            takes_text: takes_text(element),
+        })
     }
 }
+
+/// Apps that draw everything themselves describe their fields poorly, so
+/// anything unknown counts as a text field.
+unsafe fn takes_text(element: &IUIAutomationElement) -> bool {
+    // SAFETY: plain queries.
+    unsafe {
+        let class = element.CurrentClassName().unwrap_or_default().to_string();
+        if ["Progman", "WorkerW", "Shell_TrayWnd"].contains(&class.as_str()) {
+            return false;
+        }
+        let Ok(kind) = element.CurrentControlType() else {
+            return true;
+        };
+        if NEVER_TEXT.contains(&kind) {
+            return false;
+        }
+        // A web page is a document that cannot be edited.
+        let may_be_fixed = [
+            UIA_DocumentControlTypeId,
+            UIA_EditControlTypeId,
+            UIA_ComboBoxControlTypeId,
+        ];
+        !may_be_fixed.contains(&kind)
+            || !element
+                .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                .and_then(|value| value.CurrentIsReadOnly())
+                .is_ok_and(|fixed| fixed.as_bool())
+    }
+}
+
+/// Table cells are missing here, since spreadsheets take text in them.
+const NEVER_TEXT: [UIA_CONTROLTYPE_ID; 24] = [
+    UIA_ButtonControlTypeId,
+    UIA_CalendarControlTypeId,
+    UIA_CheckBoxControlTypeId,
+    UIA_HeaderControlTypeId,
+    UIA_HeaderItemControlTypeId,
+    UIA_HyperlinkControlTypeId,
+    UIA_ImageControlTypeId,
+    UIA_ListControlTypeId,
+    UIA_ListItemControlTypeId,
+    UIA_MenuBarControlTypeId,
+    UIA_MenuControlTypeId,
+    UIA_MenuItemControlTypeId,
+    UIA_ProgressBarControlTypeId,
+    UIA_RadioButtonControlTypeId,
+    UIA_ScrollBarControlTypeId,
+    UIA_SliderControlTypeId,
+    UIA_SplitButtonControlTypeId,
+    UIA_StatusBarControlTypeId,
+    UIA_TabControlTypeId,
+    UIA_TabItemControlTypeId,
+    UIA_TitleBarControlTypeId,
+    UIA_ToolBarControlTypeId,
+    UIA_TreeControlTypeId,
+    UIA_TreeItemControlTypeId,
+];
 
 unsafe fn read_ints(array: *const SAFEARRAY) -> Option<Vec<i32>> {
     // SAFETY: indexes stay within the bounds the array reports.

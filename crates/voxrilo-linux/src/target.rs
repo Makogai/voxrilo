@@ -37,6 +37,10 @@ impl Target {
     pub fn process(&self) -> u32 {
         self.process
     }
+
+    pub fn shares_window(&self, other: &Self) -> bool {
+        self == other
+    }
 }
 
 /// X accepts input for every window, and Wayland desktops ask the user, so no
@@ -51,6 +55,8 @@ pub struct Field {
     /// Identifies the element while it exists; empty if the app gives none.
     pub id: Vec<i32>,
     pub is_password: bool,
+    /// False only if typed text would certainly vanish.
+    pub takes_text: bool,
 }
 
 /// Asks the focused app about its field on another thread. The app may answer
@@ -97,6 +103,7 @@ impl FieldWatcher {
             let field = Field {
                 id: vec![std::process::id() as i32, id as i32],
                 is_password: false,
+                takes_text: true,
             };
             let _ = self.answers.send((ticket, Some(field)));
             self.waker.wake();

@@ -23,7 +23,16 @@ const REGISTRY: &str = "org.a11y.atspi.Registry";
 const ROOT: &str = "/org/a11y/atspi/accessible/root";
 const ACCESSIBLE: &str = "org.a11y.atspi.Accessible";
 const PASSWORD_TEXT: u32 = 40;
+/// Roles that take no text unless they are marked as editable: calendar, check
+/// boxes, column header, desktop icon and frame, icon, image, list, menus, tabs,
+/// progress bar, buttons, scroll bar, slider, status bar, tool bar, tree, link
+/// and web page. Table cells are missing, since spreadsheets take text in them.
+const NEVER_TEXT: [u32; 30] = [
+    5, 7, 8, 10, 13, 14, 26, 27, 31, 32, 33, 34, 35, 37, 38, 41, 42, 43, 44, 45, 48, 51, 54, 62,
+    63, 65, 66, 88, 91, 95,
+];
 const ACTIVE: u32 = 1;
+const EDITABLE: u32 = 7;
 const FOCUSED: u32 = 12;
 /// For one answer of an app, and for a whole search.
 const PATIENCE: Duration = Duration::from_millis(500);
@@ -255,6 +264,8 @@ fn describe(conn: &Connection, element: &Element) -> Option<Field> {
     Some(Field {
         id: vec![id as i32, (id >> 32) as i32],
         is_password: role == PASSWORD_TEXT,
+        takes_text: !NEVER_TEXT.contains(&role)
+            || state(conn, element).is_none_or(|s| has(s, EDITABLE)),
     })
 }
 

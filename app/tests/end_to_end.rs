@@ -63,6 +63,31 @@ struct TextField {
 }
 
 impl TextField {
+    /// Puts a button into the same window, and the focus on it.
+    fn focus_button(&self) {
+        // SAFETY: a built-in window class and constant strings.
+        let button = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("BUTTON"),
+                w!("Button"),
+                WS_CHILD | WS_VISIBLE,
+                10,
+                102,
+                80,
+                20,
+                Some(self.window),
+                None,
+                None,
+                None,
+            )
+        };
+        self.focus();
+        // SAFETY: our own control.
+        unsafe { SetFocus(Some(button.unwrap())).unwrap() };
+        pump(Duration::from_millis(100));
+    }
+
     fn new(password: bool) -> Self {
         let kind = if password { ES_PASSWORD } else { ES_MULTILINE };
         let style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE((kind | ES_AUTOHSCROLL) as u32);
@@ -487,6 +512,62 @@ fn words_appear_while_speaking() {
     for (at, step) in app.steps() {
         println!("{:>7} ms {step}", at / 1000);
     }
+}
+
+/// What the card says, as screen readers get it.
+fn card(app: &Voxrilo) -> String {
+    let mut last = None;
+    // SAFETY: plain queries with a constant class name and a valid buffer.
+    while let Ok(found) = unsafe { FindWindowExW(None, last, w!("VoxriloWindow"), None) } {
+        let (mut process, mut buffer) = (0, [0; 1000]);
+        // SAFETY: as above.
+        let len = unsafe {
+            GetWindowThreadProcessId(found, Some(&mut process));
+            GetWindowTextW(found, &mut buffer)
+        };
+        let title = String::from_utf16_lossy(&buffer[..len as usize]);
+        if process == app.process.id() && title.starts_with("Voxrilo: ") {
+            return words(&title);
+        }
+        last = Some(found);
+    }
+    String::new()
+}
+
+#[test]
+#[ignore = "takes over the keyboard focus; see the top of this file"]
+fn words_survive_without_a_text_field() {
+    let app = Voxrilo::start(
+        &speech(),
+        "nowhere",
+        "balanced",
+        "typing = \"as-i-speak\"\n",
+    );
+    let field = TextField::new(false);
+
+    // Never in a text field: everything is offered at the end.
+    field.focus_button();
+    press(&SHORTCUT);
+    app.wait_for("recognized", 1);
+    pump(Duration::from_millis(500));
+    assert_eq!((app.count("typed"), app.count("inserted")), (0, 0));
+    assert!(card(&app).ends_with(WHOLE), "{}", card(&app));
+    println!("no text field: {}", card(&app));
+
+    // Into the field while speaking: it gets everything, from the first word.
+    let missed = app.count("not-inserted");
+    field.focus_button();
+    press(&SHORTCUT);
+    app.wait_for("not-inserted", missed + 1);
+    field.focus();
+    app.wait_for("typed", 1);
+    assert_eq!(app.count("stop"), 1, "typed only after the end");
+    app.wait_for("inserted", 1);
+    pump(Duration::from_millis(500));
+    assert_eq!(words(&field.text()), WHOLE);
+    // The words of the first session are still on offer.
+    assert!(card(&app).ends_with(WHOLE), "{}", card(&app));
+    println!("clicked into the field while speaking: {}", field.text());
 }
 
 /// Waits for a window of the program.

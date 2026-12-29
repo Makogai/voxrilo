@@ -103,8 +103,8 @@ RTX 4080. Other languages differ. [All measurements](docs/PERFORMANCE.md)
 - Audio and text stay in memory. Neither is written to disk or to a log.
 - The only network access is the model download, after you agree to it.
 - The system tells Voxrilo about its own shortcut only, not about other keystrokes.
-- It never types into password fields. If you switch windows before the text is ready, it
-  offers the text on a card instead.
+- It never types into password fields. If you switch windows before the text is ready, or no
+  text field is selected, it offers the text on a card instead.
 
 More in [docs/SECURITY.md](docs/SECURITY.md).
 

@@ -1,6 +1,6 @@
 use crate::{
     choices::{self, CHOICES},
-    guard::{Situation, verdict},
+    guard::{Focus, Situation, verdict},
     options::Options,
     pages::{Facts, PAGES, SETTINGS_SIZE, SETUP_SIZE, SETUP_STEPS, id, settings_page, setup_page},
     recognizer::{ModelChoice, Recognizer, Request},
@@ -164,6 +164,15 @@ struct Live {
     blocked: bool,
 }
 
+/// Joins texts from separate sessions.
+fn joined(mut first: String, second: &str) -> String {
+    if !first.is_empty() && !first.ends_with(char::is_whitespace) {
+        first.push(' ');
+    }
+    first.push_str(second);
+    first
+}
+
 struct App {
     window: HiddenWindow,
     overlay: Overlay,
@@ -194,6 +203,10 @@ struct App {
     pending: Option<PendingInsert>,
     last_text: String,
     offered: String,
+    /// The offered text was never typed anywhere.
+    undelivered: bool,
+    /// Undelivered text whose card made way for a new session.
+    kept: String,
     wanted_model: &'static Model,
     /// `None` until the graphics card was looked for.
     suggested_model: Option<usize>,
@@ -351,6 +364,8 @@ impl App {
             pending: None,
             last_text: String::new(),
             offered: String::new(),
+            undelivered: false,
+            kept: String::new(),
             wanted_model: chosen_model(&settings),
             suggested_model: None,
             download: None,
@@ -463,6 +478,9 @@ impl App {
                 self.offer_download();
                 return;
             }
+            if self.undelivered {
+                self.kept = std::mem::take(&mut self.offered);
+            }
             self.close_card();
         }
         self.dispatch(event);
@@ -482,6 +500,10 @@ impl App {
             // If another app owns Escape, the shortcut still stops dictation.
             self.cancel_key =
                 Registration::new(self.window.handle(), HOTKEY_CANCEL, Shortcut::ESCAPE).ok();
+        }
+        if state == State::Idle && !self.kept.is_empty() && !self.overlay.is_card() {
+            let kept = std::mem::take(&mut self.kept);
+            self.offer_undelivered(kept, InsertOutcome::TargetChanged);
         }
     }
 
@@ -551,7 +573,10 @@ impl App {
                 self.window.stop_timer(TIMER_ANIMATE);
                 self.overlay.hide();
             }
-            Action::OfferText { text, reason } => self.offer(text, reason),
+            Action::OfferText { text, reason } => {
+                let text = joined(std::mem::take(&mut self.kept), &text);
+                self.offer_undelivered(text, reason);
+            }
             Action::ReportError(message) => self.notice(&message, ""),
         }
     }
@@ -928,14 +953,25 @@ impl App {
         let now = Target::focused();
         let here = matches!(pending.kind, InsertKind::Here);
         let field = pending.field.flatten();
+        // Without a text field at the start, any in that window will do, and
+        // the first one used takes its place.
+        let started_nowhere = self.origin.field.as_ref().is_some_and(|f| !f.takes_text);
+        let same_window = match (&now, &self.origin.target) {
+            (Some(now), Some(before)) if started_nowhere => now.shares_window(before),
+            (now, before) => now == before,
+        };
         let outcome = verdict(Situation {
-            same_window: now.is_some() && (here || now == self.origin.target),
+            same_window: now.is_some() && (here || same_window),
             elevated: now.is_some_and(|t| is_elevated_above_us(t.process())),
             started_in: match &self.origin.field {
-                Some(f) if !here => Some(&f.id),
+                Some(f) if !here && f.takes_text => Some(&f.id),
                 _ => None,
             },
-            now: field.as_ref().map(|f| (f.id.as_slice(), f.is_password)),
+            now: field.as_ref().map(|f| Focus {
+                id: &f.id,
+                is_password: f.is_password,
+                takes_text: f.takes_text,
+            }),
             allow_unverified: self.settings.type_into_unverified_fields,
         });
         let outcome = match outcome {
@@ -952,22 +988,30 @@ impl App {
             } else {
                 "not-inserted"
             });
+        if outcome == InsertOutcome::Inserted && !here && started_nowhere {
+            self.origin = Origin { target: now, field };
+        }
         match pending.kind {
             InsertKind::Session(id) => self.dispatch(Event::InsertFinished(id, outcome)),
+            InsertKind::Live if outcome == InsertOutcome::Inserted => self.type_queued(),
             InsertKind::Live => {
-                if let Some(live) = self
-                    .live
-                    .as_mut()
-                    .filter(|_| outcome != InsertOutcome::Inserted)
-                {
+                if let Some(live) = &mut self.live {
                     live.queue.insert_str(0, &pending.text);
-                    live.blocked = true;
+                    // The user may still click into a text field. The next words
+                    // look again.
+                    live.blocked = outcome != InsertOutcome::NoTextField;
                 }
-                self.type_queued();
             }
             InsertKind::Here if outcome == InsertOutcome::Inserted => {}
-            InsertKind::Here => self.offer(pending.text, outcome),
+            InsertKind::Here => self.offer_undelivered(pending.text, outcome),
         }
+    }
+
+    /// Offers text that would otherwise be lost. It comes back after the next
+    /// session, until the user has decided.
+    fn offer_undelivered(&mut self, text: String, reason: InsertOutcome) {
+        self.offer(text, reason);
+        self.undelivered = true;
     }
 
     fn offer(&mut self, text: String, reason: InsertOutcome) {
@@ -975,6 +1019,7 @@ impl App {
             InsertOutcome::TargetChanged => {
                 "Click where the text should go, then choose Insert here"
             }
+            InsertOutcome::NoTextField => "Click into a text field, then choose Insert here",
             InsertOutcome::SecureField => "Voxrilo does not type into password fields",
             InsertOutcome::Elevated => words::ELEVATED,
             InsertOutcome::Unverified => "This app did not say what kind of field this is",
@@ -1028,6 +1073,7 @@ impl App {
     fn close_card(&mut self) {
         self.window.stop_timer(TIMER_CARD);
         self.offered.clear();
+        self.undelivered = false;
         if self.overlay.is_card() {
             self.overlay.hide();
         }
@@ -1112,6 +1158,8 @@ impl App {
                 return_to_app();
                 self.begin_or(Event::ToggleRequested);
             }
+            // Its card is open already.
+            command::LAST_TEXT if self.undelivered => {}
             command::LAST_TEXT => self.offer(self.last_text.clone(), InsertOutcome::TargetChanged),
             command::COPY_LAST => self.copy(&self.last_text.clone()),
             command::CONFIRM => self.reset_settings(),
