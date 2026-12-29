@@ -253,13 +253,7 @@ fn run(
     let mut looked_at = 0;
     let mut quiet = false;
 
-    let mut diag = (Instant::now(), Vec::new());
     loop {
-        if diag.0.elapsed().as_millis() > 200 {
-            diag.1
-                .push((opened.elapsed().as_millis(), diag.0.elapsed().as_millis()));
-        }
-        diag.0 = Instant::now();
         match control.recv_timeout(TICK) {
             Ok(Control::Stop) => stopping = stopping.or(Some(Instant::now())),
             Ok(Control::Commit(end)) => segment = end,
@@ -344,12 +338,6 @@ fn run(
             metered = samples.len();
         }
     }
-    eprintln!(
-        "DIAG audio {} ms, open {} ms, segment {segment}, quiet {quiet}, stalls {:?}",
-        samples.len() / 16,
-        opened.elapsed().as_millis(),
-        diag.1
-    );
     // Close the device before the CPU-heavy part starts.
     drop(running);
     resampler.finish(&mut samples);

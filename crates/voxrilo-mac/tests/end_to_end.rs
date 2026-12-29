@@ -521,9 +521,6 @@ mod driver {
             part("password", || password(&start(), &ours, look));
             if look == "light" {
                 part("dictation", || dictation(&start(), &ours));
-                if true {
-                    return;
-                }
                 part("focus", || focus(&start(), &ours, &other));
                 part("escape", || escape(&start(), &ours));
                 part("menu-shortcut", || shortcut_in_menu(&start(), &ours));

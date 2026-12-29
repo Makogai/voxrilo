@@ -4,7 +4,6 @@
 #include "whisper.h"
 #include "ggml-backend.h"
 #include <stddef.h>
-#include <stdio.h>
 #ifdef VOXRILO_GPU
 #include <stdlib.h>
 #ifdef _WIN32
@@ -46,8 +45,7 @@ void vkCmdCopyBuffer(void *commands, void *from, void *to, uint32_t count, const
 #endif
 
 static void quiet(enum ggml_log_level level, const char *text, void *data) {
-    (void)data;
-    if (level == GGML_LOG_LEVEL_ERROR || level == GGML_LOG_LEVEL_WARN) fprintf(stderr, "DIAG ggml: %s", text);
+    (void)level; (void)text; (void)data;
 }
 
 // Returns a dedicated graphics card, or NULL. Integrated ones share the memory
