@@ -8,6 +8,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
+use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 const REVISION: &str = "5359861c739e955e79d9a303bcbc70fb988958b1";
 
@@ -122,6 +123,7 @@ impl Model {
         }
         if have < self.size {
             let agent: ureq::Agent = ureq::Agent::config_builder()
+                .tls_config(secure_connections())
                 .timeout_connect(Some(Duration::from_secs(15)))
                 .timeout_recv_response(Some(Duration::from_secs(30)))
                 .timeout_global(Some(Duration::from_secs(3600)))
@@ -176,6 +178,19 @@ impl Model {
         }
         fs::rename(&staged, self.path(folder))?;
         Ok(())
+    }
+}
+
+/// The library never picks the system's own implementation by itself.
+fn secure_connections() -> TlsConfig {
+    let config = TlsConfig::builder();
+    if cfg!(target_os = "linux") {
+        config.build()
+    } else {
+        config
+            .provider(TlsProvider::NativeTls)
+            .root_certs(RootCerts::PlatformVerifier)
+            .build()
     }
 }
 
@@ -270,6 +285,18 @@ mod tests {
             sha256: digest.leak(),
             ..TEST_MODEL
         }
+    }
+
+    /// The other tests use plain HTTP, which says nothing about secure connections.
+    #[test]
+    #[ignore = "downloads 60 MB"]
+    fn real_model_downloads() {
+        let folder = TempFolder::new("real");
+        let model = Model::by_id("fast").unwrap();
+        model
+            .download(&folder.0, &AtomicBool::new(false), |_| {})
+            .unwrap();
+        assert!(model.is_installed(&folder.0));
     }
 
     #[test]

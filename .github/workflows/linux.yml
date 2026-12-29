@@ -17,6 +17,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --no-default-features --locked -- -D warnings
       - run: cargo test --workspace --no-default-features --locked
+      - name: Download a real speech model
+        run: cargo test -p voxrilo-asr --no-default-features --locked --lib -- --ignored real_model
   desktop:
     runs-on: ubuntu-22.04
     env:
