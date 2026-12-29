@@ -256,11 +256,16 @@ fn typing_into(role: &str) -> Typing {
 }
 
 /// Finder describes the few text fields it has. The rest of it, such as the
-/// desktop and the tips shown there, takes no text.
+/// desktop, takes no text. Neither do the tips that macOS shows on the desktop,
+/// which belong to another process while Finder stays in front.
 fn is_finder(process: i32) -> bool {
-    let app = NSRunningApplication::runningApplicationWithProcessIdentifier(process);
-    app.and_then(|a| a.bundleIdentifier())
-        .is_some_and(|id| id.to_string() == "com.apple.finder")
+    let focused = NSRunningApplication::runningApplicationWithProcessIdentifier(process);
+    let front = NSWorkspace::sharedWorkspace().frontmostApplication();
+    [focused, front]
+        .into_iter()
+        .flatten()
+        .filter_map(|app| app.bundleIdentifier())
+        .any(|id| ["com.apple.finder", "com.apple.WindowManager"].contains(&&*id.to_string()))
 }
 
 fn takes_text(element: &CFType, process: i32) -> bool {

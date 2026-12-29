@@ -129,6 +129,7 @@ mod field {
 
 #[cfg(target_os = "macos")]
 mod driver {
+    use objc2_app_kit::{NSRunningApplication, NSWorkspace};
     use objc2_core_foundation::{
         CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGPoint, CGRect,
     };
@@ -519,6 +520,14 @@ mod driver {
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).is_err() {
             println!("FAILED: {name}");
             picture(&format!("failed-{name}"), None);
+            let front = NSWorkspace::sharedWorkspace().frontmostApplication();
+            println!("in front: {:?}", front.and_then(|a| a.bundleIdentifier()));
+            for window in all_windows().iter().filter(|w| w.layer == 0) {
+                let owner = window.owner as i32;
+                let app = NSRunningApplication::runningApplicationWithProcessIdentifier(owner);
+                let app = app.and_then(|a| a.bundleIdentifier());
+                println!("window {} of {app:?}, process {owner}", window.id);
+            }
             FAILED.set(FAILED.get() + 1);
             // Whatever is open.
             press(&[], ESCAPE);
