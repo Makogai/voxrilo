@@ -688,16 +688,22 @@ fn settings_and_setup_work_from_start_to_finish() {
     click(panel, button::SETUP);
     click(panel, button::NEXT);
     click(panel, button::NEXT);
-    // SAFETY: as in `TextField::focus`.
+    // Windows lets only the program in front pass the focus on.
+    let ours = TextField::new(false);
+    ours.focus();
+    // SAFETY: plain calls with the window of the program under test.
     let field = unsafe {
-        let front = GetWindowThreadProcessId(GetForegroundWindow(), None);
-        let own = GetCurrentThreadId();
-        let _ = AttachThreadInput(own, front, true);
         let _ = SetForegroundWindow(panel);
-        let _ = AttachThreadInput(own, front, false);
         GetDlgItem(Some(panel), button::TRY).expect("the last step has a text box")
     };
     pump(Duration::from_millis(300));
+    // Otherwise the text would end up in an app of whoever runs this.
+    // SAFETY: a plain query.
+    assert_eq!(
+        unsafe { GetForegroundWindow() },
+        panel,
+        "setup is not in front"
+    );
     press(&SHORTCUT);
     app.wait_for("inserted", 1);
     let expected = "And so my people ask not what your country can do for you ask what you can do \
