@@ -14,6 +14,19 @@
     $('get').textContent = link ? `Download for ${name}` : `Coming soon for ${name}`;
   }
 
+  // How often it was downloaded. Without an answer the badge stays hidden.
+  fetch('https://api.github.com/repos/Makogai/voxrilo/releases?per_page=100')
+    .then(reply => reply.ok ? reply.json() : [])
+    .then(releases => {
+      const total = releases.flatMap(r => r.assets).reduce((sum, a) => sum + a.download_count, 0);
+      if (!total) return;
+      const badge = $('count');
+      badge.querySelector('b').textContent = total.toLocaleString('en');
+      badge.querySelector('span').textContent = total === 1 ? 'download' : 'downloads';
+      badge.hidden = false;
+    })
+    .catch(() => {});
+
   // The demonstration.
   const bars = $('bars'), pill = $('pill'), keys = $('keys'), words = $('words'), label = $('label');
   bars.innerHTML = '<i></i>'.repeat(9);
