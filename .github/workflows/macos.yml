@@ -1,7 +1,7 @@
 name: macOS
 on:
   push:
-    branches: [main]
+    branches: [main, macos]
 permissions:
   contents: read
 concurrency:
@@ -38,6 +38,9 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - if: ${{ !cancelled() }}
         run: cargo test --workspace --locked
+      - if: ${{ !cancelled() }}
+        name: Download a real speech model
+        run: cargo test -p voxrilo-asr --no-default-features --locked --lib -- --ignored real_model
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

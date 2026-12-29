@@ -135,7 +135,8 @@ mod driver {
     };
 
     pub const FIELD_WIDTH: f64 = 420.0;
-    const LIMIT: Duration = Duration::from_secs(30);
+    /// Computers without a cache prepare the graphics programs for half a minute.
+    const LIMIT: Duration = Duration::from_secs(90);
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
@@ -338,7 +339,13 @@ mod driver {
         }
     }
 
+    /// In the settings of a test: starts without a speech model.
+    const NEW_USER: &str = "# new user";
+    const MODEL: &str = "models/ggml-base-q5_1.bin";
+
     struct Voxrilo {
+        started: Child,
+        /// Differs from `started` if macOS started it.
         process: u32,
         folder: PathBuf,
     }
@@ -355,7 +362,9 @@ mod driver {
                 std::env::temp_dir().join(format!("voxrilo-e2e-{}-{name}", std::process::id()));
             fs::create_dir_all(folder.join("models")).unwrap();
             let model = std::env::var_os("VOXRILO_MODEL").expect("VOXRILO_MODEL is not set");
-            fs::copy(model, folder.join("models/ggml-base-q5_1.bin")).unwrap();
+            if !more.contains(NEW_USER) {
+                fs::copy(model, folder.join(MODEL)).unwrap();
+            }
             let config = "model = \"fast\"\nlanguage = \"en\"\ntrailing_space = false\n";
             fs::write(folder.join("config.toml"), format!("{config}{more}")).unwrap();
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -380,6 +389,7 @@ mod driver {
             let child = command.spawn().unwrap();
             let mut app = Self {
                 process: child.id(),
+                started: child,
                 folder,
             };
             app.wait_for("ready", 1);
@@ -466,6 +476,7 @@ mod driver {
         fn drop(&mut self) {
             let id = self.process.to_string();
             let _ = Command::new("/bin/kill").args(["-9", &id]).status();
+            let _ = self.started.wait();
             sleep(ms(300));
             let _ = fs::remove_dir_all(&self.folder);
         }
@@ -503,23 +514,6 @@ mod driver {
         fs::create_dir_all(&folder).unwrap();
         let ours = Fields::open(&folder, "first", 40.0, 420.0);
         let other = Fields::open(&folder, "second", 520.0, 420.0);
-        for i in 0..5 {
-            let clear = "find \"$(getconf DARWIN_USER_CACHE_DIR)\" -maxdepth 2 -name 'com.apple.metal*' -exec rm -rf {} + 2>/dev/null; true";
-            Command::new("/bin/sh")
-                .args(["-c", clear])
-                .status()
-                .unwrap();
-            println!("== try {i}");
-            part("dictation", || {
-                dictation(
-                    &Voxrilo::start(&format!("diag{i}"), "sounds = false\n"),
-                    &ours,
-                )
-            });
-        }
-        if true {
-            return;
-        }
         for look in ["light", "dark"] {
             let config = format!("sounds = false\ntheme = \"{look}\"\n");
             let start = || Voxrilo::start(look, &config);
@@ -535,6 +529,7 @@ mod driver {
             part("settings", || settings(&start(), look));
             part("setup", || setup(&start(), look));
         }
+        part("new-user", new_user);
         part("textedit", || {
             text_edit(&Voxrilo::start("textedit", "sounds = false\n"), &folder);
         });
@@ -795,8 +790,8 @@ mod driver {
         passed("every button has a name for VoiceOver");
     }
 
-    fn setup(app: &Voxrilo, look: &str) {
-        // It starts on the Advanced page.
+    /// Opens setup from the Advanced page.
+    fn open_setup(app: &Voxrilo) -> Window {
         let window = app.open_settings();
         let (left, top) = (window.area.origin.x, window.area.origin.y);
         click(left + 100.0, top + 28.0 + 64.0 + 44.0 * 7.0 + 21.0);
@@ -804,15 +799,41 @@ mod driver {
         let row = top + 28.0 + 108.0 + 3.0 * 66.0 + 33.0;
         click(left + window.area.size.width - 40.0 - 75.0, row);
         sleep(ms(700));
-        let setup = app.window(0).unwrap();
-        let next = |setup: Window| {
-            let a = setup.area;
-            click(
-                a.origin.x + a.size.width - 48.0 - 75.0,
-                a.origin.y + a.size.height - 76.0 + 22.0,
-            );
-            sleep(ms(700));
-        };
+        app.window(0).unwrap()
+    }
+
+    /// Clicks the main button of setup.
+    fn next(setup: Window) {
+        let a = setup.area;
+        click(
+            a.origin.x + a.size.width - 48.0 - 75.0,
+            a.origin.y + a.size.height - 76.0 + 22.0,
+        );
+        sleep(ms(700));
+    }
+
+    fn new_user() {
+        let app = Voxrilo::start("new", &format!("sounds = false\n{NEW_USER}\n"));
+        let setup = open_setup(&app);
+        next(setup);
+        picture("new-user-model", Some(setup.id));
+        next(setup);
+        picture("new-user-download", Some(setup.id));
+        until("the model", || {
+            app.folder.join(MODEL).exists().then_some(())
+        });
+        sleep(ms(700));
+        picture("new-user-downloaded", Some(setup.id));
+        next(setup);
+        app.dictate(ms(4000));
+        app.wait_for("inserted", 1);
+        sleep(ms(500));
+        picture("new-user-text", Some(setup.id));
+        passed("a new user downloads a model in setup and dictates");
+    }
+
+    fn setup(app: &Voxrilo, look: &str) {
+        let setup = open_setup(app);
         picture(&format!("setup-1-{look}"), Some(setup.id));
         next(setup);
         picture(&format!("setup-2-{look}"), Some(setup.id));

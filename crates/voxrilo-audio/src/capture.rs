@@ -253,14 +253,7 @@ fn run(
     let mut looked_at = 0;
     let mut quiet = false;
 
-    let mut diag = (Instant::now(), Duration::ZERO, Duration::ZERO);
     loop {
-        let gap = diag.0.elapsed();
-        if gap > diag.1 {
-            diag.1 = gap;
-            diag.2 = opened.elapsed();
-        }
-        diag.0 = Instant::now();
         match control.recv_timeout(TICK) {
             Ok(Control::Stop) => stopping = stopping.or(Some(Instant::now())),
             Ok(Control::Commit(end)) => segment = end,
@@ -345,14 +338,6 @@ fn run(
             metered = samples.len();
         }
     }
-    eprintln!(
-        "DIAG audio {} ms, open for {} ms, stop {:?} ago, quiet {quiet}, longest gap {:?} at {:?}, segment {segment}",
-        samples.len() / 16,
-        opened.elapsed().as_millis(),
-        stopping.map(|s| s.elapsed()),
-        diag.1,
-        diag.2
-    );
     // Close the device before the CPU-heavy part starts.
     drop(running);
     resampler.finish(&mut samples);

@@ -99,7 +99,6 @@ fn work(jobs: &Receiver<Job>, on_result: impl Fn(u64, Result<Transcript, EngineE
                         .and_then(|m| m.transcribe(&r.samples, &r.language, r.threads, &r.abort))
                 };
                 let mut result = transcribe(r.model.clone());
-                eprintln!("DIAG first try {:?}", result.as_ref().map(|r| &r.text));
                 if r.model.graphics_card && matches!(result, Err(EngineError::Failed(_))) {
                     // The card may be lost or full. The sentence must not be.
                     result = transcribe(ModelChoice {

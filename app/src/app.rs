@@ -554,7 +554,6 @@ impl App {
 
     fn submit(&mut self, samples: Vec<f32>) -> JobId {
         self.next_job += 1;
-        eprintln!("DIAG job {} with {} ms", self.next_job, samples.len() / 16);
         let request = Request {
             model: self.model_choice(),
             samples,
@@ -766,7 +765,6 @@ impl App {
             trailing_space: false,
             ..self.settings.text_options()
         };
-        eprintln!("DIAG result {job}: {:?}", result.as_ref().map(|r| &r.text));
         let words = result
             .as_ref()
             .ok()
