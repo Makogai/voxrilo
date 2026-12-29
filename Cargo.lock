@@ -2067,7 +2067,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "voxrilo"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "voxrilo-asr",
  "voxrilo-audio",
@@ -2080,7 +2080,7 @@ dependencies = [
 
 [[package]]
 name = "voxrilo-asr"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "cc",
  "cmake",
@@ -2092,7 +2092,7 @@ dependencies = [
 
 [[package]]
 name = "voxrilo-audio"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "block2",
  "cpal",
@@ -2103,7 +2103,7 @@ dependencies = [
 
 [[package]]
 name = "voxrilo-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "serde",
  "toml",
@@ -2111,7 +2111,7 @@ dependencies = [
 
 [[package]]
 name = "voxrilo-linux"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "cosmic-text",
  "cpal",
@@ -2140,7 +2140,7 @@ dependencies = [
 
 [[package]]
 name = "voxrilo-win"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "windows",
 ]

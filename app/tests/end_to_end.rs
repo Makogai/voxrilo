@@ -212,6 +212,9 @@ fn program() -> PathBuf {
         .map_or_else(|| env!("CARGO_BIN_EXE_voxrilo").into(), PathBuf::from)
 }
 
+/// In the settings of a test: starts without a speech model.
+const NEW_USER: &str = "# new user";
+
 struct Voxrilo {
     process: Child,
     folder: PathBuf,
@@ -229,8 +232,10 @@ impl Voxrilo {
         let folder =
             std::env::temp_dir().join(format!("voxrilo-e2e-{}-{name}", std::process::id()));
         fs::create_dir_all(folder.join("models")).unwrap();
-        fs::hard_link(&installed, folder.join("models").join(file))
-            .expect("install the Fast and Balanced models first");
+        if !more.contains(NEW_USER) {
+            fs::hard_link(&installed, folder.join("models").join(file))
+                .expect("install the Fast and Balanced models first");
+        }
         // The sounds would only disturb. One test leaves them on.
         let quiet = if more.contains("sounds") {
             ""
@@ -579,6 +584,31 @@ fn settings_and_setup_work_from_start_to_finish() {
         !unsafe { IsWindow(Some(panel)) }.as_bool(),
         "setup did not close"
     );
+}
+
+#[test]
+#[ignore = "downloads 60 MB and opens windows; see the top of this file"]
+fn a_new_user_can_download_a_model() {
+    let app = Voxrilo::start(&speech(), "new", "fast", NEW_USER);
+    let hidden = window_of(&app, w!("VoxriloWindow"));
+    // SAFETY: a plain message, as in the test above.
+    unsafe { PostMessageW(Some(hidden), WM_APP + 2, WPARAM(0), LPARAM(0)).unwrap() };
+    let panel = window_of(&app, w!("VoxriloPanel"));
+    click(panel, button::SETUP);
+    click(panel, button::NEXT);
+    // The second step downloads the model.
+    click(panel, button::NEXT);
+    let model = app.folder.join("models/ggml-base-q5_1.bin");
+    let until = Instant::now() + Duration::from_secs(90);
+    while !model.exists() {
+        assert!(Instant::now() < until, "the model was not downloaded");
+        pump(Duration::from_millis(100));
+    }
+    pump(Duration::from_millis(500));
+    click(panel, button::NEXT);
+    // SAFETY: a plain query.
+    let ready = unsafe { GetDlgItem(Some(panel), button::TRY) }.is_ok();
+    assert!(ready, "setup did not go on after the download");
 }
 
 fn report(steps: &[(u64, String)]) {
