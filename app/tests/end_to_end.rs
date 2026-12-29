@@ -700,19 +700,25 @@ fn settings_and_setup_work_from_start_to_finish() {
     pump(Duration::from_millis(300));
     press(&SHORTCUT);
     app.wait_for("inserted", 1);
-    pump(Duration::from_millis(300));
-    let mut buffer = [0_u16; 256];
-    // SAFETY: the length matches the buffer.
-    let len = unsafe {
-        let (size, at) = (WPARAM(buffer.len()), LPARAM(buffer.as_mut_ptr() as isize));
-        SendMessageW(field, WM_GETTEXT, Some(size), Some(at)).0
+    let expected = "And so my people ask not what your country can do for you ask what you can do \
+                    for your country";
+    let read = || {
+        let mut buffer = [0_u16; 256];
+        // SAFETY: the length matches the buffer.
+        let len = unsafe {
+            let (size, at) = (WPARAM(buffer.len()), LPARAM(buffer.as_mut_ptr() as isize));
+            SendMessageW(field, WM_GETTEXT, Some(size), Some(at)).0
+        };
+        String::from_utf16_lossy(&buffer[..len as usize])
     };
-    let text = String::from_utf16_lossy(&buffer[..len as usize]);
-    println!("{text}");
-    assert_eq!(
-        text,
-        "And so my people ask not what your country can do for you ask what you can do for your country"
-    );
+    // A busy computer takes a moment to show all letters.
+    let started = Instant::now();
+    while read() != expected && started.elapsed() < Duration::from_secs(3) {
+        pump(Duration::from_millis(20));
+    }
+    println!("complete after {:?}", started.elapsed());
+    pump(Duration::from_millis(300));
+    assert_eq!(read(), expected);
     click(panel, button::NEXT);
     // SAFETY: a plain query.
     assert!(
