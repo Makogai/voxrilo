@@ -545,6 +545,7 @@ mod driver {
                 part("dictation", || dictation(&start(), &ours));
                 part("late-release", || late_release(&start(), &ours));
                 part("focus", || focus(&start(), &ours, &other));
+                part("screens", || screens(&ours));
                 part("no-text-field", || no_text_field(&ours));
                 part("escape", || escape(&start(), &ours));
                 part("menu-shortcut", || shortcut_in_menu(&start(), &ours));
@@ -603,6 +604,48 @@ mod driver {
         report(&app.steps());
         assert_eq!(found, [1, 2, 1, 1]);
         passed("text arrives exactly once and replaces the selection");
+    }
+
+    /// The pill shows on every display, the card only on the one in use.
+    fn screens(ours: &Fields) {
+        let displays = displays();
+        let on = |app: &Voxrilo, display: &CGRect| {
+            let shown = windows(app.process).into_iter().filter(|w| {
+                let middle = w.area.origin.x + w.area.size.width / 2.0;
+                let left = display.origin.x;
+                w.layer == POP_UP && (left..left + display.size.width).contains(&middle)
+            });
+            shown.count()
+        };
+        let app = Voxrilo::start("screens", "sounds = false\n");
+        ours.focus(0);
+        press(&[], FOCUS_BUTTON);
+        app.shortcut();
+        app.wait_for("listening", 1);
+        sleep(ms(4000));
+        let pills: Vec<_> = displays.iter().map(|d| on(&app, d)).collect();
+        app.shortcut();
+        app.wait_for("not-inserted", 1);
+        sleep(ms(600));
+        let cards: Vec<_> = displays.iter().map(|d| on(&app, d)).collect();
+        println!(
+            "displays: {}, pills {pills:?}, cards {cards:?}",
+            displays.len()
+        );
+        assert!(pills.iter().all(|&count| count == 1));
+        // The test windows are on the main display, which comes first.
+        assert_eq!((cards[0], cards.iter().sum::<usize>()), (1, 1));
+        passed("the pill is on every display, the card on the one in use");
+    }
+
+    fn displays() -> Vec<CGRect> {
+        let (mut ids, mut count) = ([0; 8], 0);
+        // SAFETY: the buffer has the length given.
+        unsafe { CGGetActiveDisplayList(8, ids.as_mut_ptr(), &mut count) };
+        ids[..count as usize]
+            .iter()
+            .map(|&id| CGDisplayBounds(id))
+            .collect()
     }
 
     /// A busy computer notices the release of the shortcut late. The tap must

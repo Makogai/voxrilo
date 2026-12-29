@@ -7,10 +7,10 @@ use crate::{
 use block2::RcBlock;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained};
 use objc2_app_kit::{
-    NSAnimatablePropertyContainer, NSAnimationContext, NSAppearance, NSAppearanceNameAqua,
-    NSAppearanceNameDarkAqua, NSApplication, NSBackingStoreType, NSColor, NSEvent, NSPanel,
-    NSPopUpMenuWindowLevel, NSScreen, NSTrackingArea, NSTrackingAreaOptions, NSView,
-    NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
+    NSAccessibility, NSAnimatablePropertyContainer, NSAnimationContext, NSAppearance,
+    NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSBackingStoreType, NSColor,
+    NSEvent, NSPanel, NSPopUpMenuWindowLevel, NSScreen, NSTrackingArea, NSTrackingAreaOptions,
+    NSView, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_core_foundation::CGPoint;
 use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString, NSTimer};
@@ -368,10 +368,17 @@ impl OverlayView {
     }
 }
 
-/// The status pill and the result card: one window that never takes the focus.
-pub struct Overlay {
+/// A window that never takes the focus.
+#[derive(Clone)]
+struct Sheet {
     panel: Retained<NSPanel>,
     view: Retained<OverlayView>,
+}
+
+/// The status pill on every display, and the card on the one in use.
+pub struct Overlay {
+    /// The first is on the display in use. The others only repeat the pill.
+    sheets: Vec<Sheet>,
     scene: Rc<RefCell<Scene>>,
     /// Where the user works; tells the display to appear on.
     anchor: Option<CGPoint>,
@@ -382,18 +389,9 @@ pub struct Overlay {
     motion: Option<Retained<NSTimer>>,
 }
 
-impl Overlay {
-    pub fn new() -> Result<Self> {
+impl Sheet {
+    fn new(scene: &Rc<RefCell<Scene>>) -> Self {
         let mtm = main_thread();
-        let scene = Rc::new(RefCell::new(Scene {
-            content: None,
-            levels: [0.0; BARS / 2 + 1],
-            shown: [0.0; BARS / 2 + 1],
-            listening_since: Instant::now(),
-            frame: 0,
-            hits: Vec::new(),
-            pointed: None,
-        }));
         let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
             NSPanel::alloc(mtm),
             NSRect::ZERO,
@@ -417,11 +415,40 @@ impl Overlay {
         // Stays when our settings window sends the app to the back.
         panel.setCanHide(false);
         panel.setAnimationBehavior(NSWindowAnimationBehavior::None);
-        let view = OverlayView::new(mtm, Rc::clone(&scene));
+        let view = OverlayView::new(mtm, Rc::clone(scene));
         panel.setContentView(Some(&view));
+        Self { panel, view }
+    }
+
+    /// Shows the scene at once, or moves it in.
+    fn appear(&self, rest: NSRect, moved: Option<f64>) {
+        let mut start = rest;
+        start.origin.y += moved.unwrap_or_default();
+        self.panel
+            .setAlphaValue(if moved.is_some() { 0.0 } else { 1.0 });
+        self.panel.setFrame_display(start, false);
+        self.view.setNeedsDisplay(true);
+        self.panel.displayIfNeeded();
+        self.panel.orderFrontRegardless();
+        if moved.is_some() {
+            animate(&self.panel, rest, 1.0, || {});
+        }
+    }
+}
+
+impl Overlay {
+    pub fn new() -> Result<Self> {
+        let scene = Rc::new(RefCell::new(Scene {
+            content: None,
+            levels: [0.0; BARS / 2 + 1],
+            shown: [0.0; BARS / 2 + 1],
+            listening_since: Instant::now(),
+            frame: 0,
+            hits: Vec::new(),
+            pointed: None,
+        }));
         Ok(Self {
-            panel,
-            view,
+            sheets: vec![Sheet::new(&scene)],
             scene,
             anchor: None,
             at_top: false,
@@ -451,10 +478,12 @@ impl Overlay {
         self.present(Content::Pill(phase));
         self.stop_motion();
         if phase == Phase::Listening {
-            let (scene, view) = (Rc::clone(&self.scene), self.view.clone());
+            let (scene, sheets) = (Rc::clone(&self.scene), self.sheets.clone());
             self.motion = Some(every(1.0 / 60.0, move || {
                 scene.borrow_mut().ease();
-                view.setNeedsDisplay(true);
+                for sheet in &sheets {
+                    sheet.view.setNeedsDisplay(true);
+                }
             }));
         }
         Ok(())
@@ -477,20 +506,22 @@ impl Overlay {
         }
         self.visible = false;
         self.scene.borrow_mut().hits.clear();
-        self.panel.setIgnoresMouseEvents(true);
         self.turn.set(self.turn.get() + 1);
-        if !motion_wanted() {
-            self.panel.orderOut(None);
-            return;
-        }
-        let mut frame = self.panel.frame();
-        frame.origin.y += if self.at_top { TRAVEL } else { -TRAVEL };
-        let (panel, turn, mine) = (self.panel.clone(), Rc::clone(&self.turn), self.turn.get());
-        animate(&self.panel, frame, 0.0, move || {
-            if turn.get() == mine {
+        for Sheet { panel, .. } in &self.sheets {
+            panel.setIgnoresMouseEvents(true);
+            if !motion_wanted() {
                 panel.orderOut(None);
+                continue;
             }
-        });
+            let mut frame = panel.frame();
+            frame.origin.y += self.travel();
+            let (hidden, turn, mine) = (panel.clone(), Rc::clone(&self.turn), self.turn.get());
+            animate(panel, frame, 0.0, move || {
+                if turn.get() == mine {
+                    hidden.orderOut(None);
+                }
+            });
+        }
     }
 
     /// Feeds the microphone level; the waveform spreads out from its middle.
@@ -501,8 +532,13 @@ impl Overlay {
         let size = scene.size();
         drop(scene);
         // The time gets longer after nine minutes.
-        if self.visible && f64::from(size.0 + 2.0 * MARGIN) > self.panel.frame().size.width {
-            self.panel.setFrame_display(self.place(size), true);
+        let width = f64::from(size.0 + 2.0 * MARGIN);
+        if self.visible && width > self.sheets[0].panel.frame().size.width {
+            for (sheet, screen) in self.sheets.iter().zip(self.screens()) {
+                sheet
+                    .panel
+                    .setFrame_display(self.place(size, &screen), true);
+            }
         }
         Ok(())
     }
@@ -510,7 +546,9 @@ impl Overlay {
     /// Advances the "Writing" animation.
     pub fn tick(&mut self) -> Result<()> {
         self.scene.borrow_mut().frame += 1;
-        self.view.setNeedsDisplay(true);
+        for sheet in &self.sheets {
+            sheet.view.setNeedsDisplay(true);
+        }
         Ok(())
     }
 
@@ -533,10 +571,7 @@ impl Overlay {
             Content::Pill(Phase::Downloading(_)) => "Voxrilo: downloading".to_owned(),
             Content::Card(card) => format!("Voxrilo: {}. {}", card.title, card.body),
         };
-        // Assistive technology reads the title, since the content is drawn.
-        self.panel.setTitle(&NSString::from_str(&title));
-        let click_through = matches!(content, Content::Pill(_));
-        self.panel.setIgnoresMouseEvents(click_through);
+        let is_pill = matches!(content, Content::Pill(_));
         let size = {
             let mut scene = self.scene.borrow_mut();
             scene.content = Some(content);
@@ -544,35 +579,45 @@ impl Overlay {
             scene.hits.clear();
             scene.size()
         };
-        let rest = self.place(size);
-        self.turn.set(self.turn.get() + 1);
-        if self.visible || !motion_wanted() {
-            self.panel.setAlphaValue(1.0);
-            self.panel.setFrame_display(rest, false);
-        } else {
-            let mut start = rest;
-            start.origin.y += if self.at_top { TRAVEL } else { -TRAVEL };
-            self.panel.setAlphaValue(0.0);
-            self.panel.setFrame_display(start, false);
+        let mut screens = self.screens();
+        if !is_pill {
+            screens.truncate(1);
         }
-        self.view.setNeedsDisplay(true);
-        self.panel.displayIfNeeded();
-        self.panel.orderFrontRegardless();
-        if !self.visible && motion_wanted() {
-            animate(&self.panel, rest, 1.0, || {});
+        while self.sheets.len() < screens.len() {
+            let sheet = Sheet::new(&self.scene);
+            // Assistive technology hears of the first one only.
+            sheet.panel.setAccessibilityElement(false);
+            sheet.panel.setAccessibilityHidden(true);
+            self.sheets.push(sheet);
+        }
+        for unused in self.sheets.iter().skip(screens.len().max(1)) {
+            unused.panel.orderOut(None);
+        }
+        // Assistive technology reads the title, since the content is drawn.
+        self.sheets[0].panel.setTitle(&NSString::from_str(&title));
+        self.turn.set(self.turn.get() + 1);
+        for (sheet, screen) in self.sheets.iter().zip(&screens) {
+            sheet.panel.setIgnoresMouseEvents(is_pill);
+            // A display may have been connected in the meantime.
+            let is_new = !self.visible || !sheet.panel.isVisible();
+            let moved = (is_new && motion_wanted()).then(|| self.travel());
+            sheet.appear(self.place(size, screen), moved);
         }
         self.visible = true;
     }
 
+    /// From the resting place to where the way in starts and the way out ends.
+    fn travel(&self) -> f64 {
+        if self.at_top { TRAVEL } else { -TRAVEL }
+    }
+
     /// Where a shape of this size rests, as macOS counts: from the bottom left.
-    fn place(&self, size: (f32, f32)) -> NSRect {
+    fn place(&self, size: (f32, f32), screen: &NSScreen) -> NSRect {
         let (w, h) = (
             f64::from(size.0 + 2.0 * MARGIN).ceil(),
             f64::from(size.1 + 2.0 * MARGIN).ceil(),
         );
-        let area = self
-            .screen()
-            .map_or(NSRect::ZERO, |screen| screen.visibleFrame());
+        let area = screen.visibleFrame();
         let gap = f64::from(EDGE_GAP - MARGIN);
         let x = area.origin.x + (area.size.width - w) / 2.0;
         let y = if self.at_top {
@@ -583,11 +628,12 @@ impl Overlay {
         NSRect::new(NSPoint::new(x.round(), y.round()), NSSize::new(w, h))
     }
 
-    fn screen(&self) -> Option<Retained<NSScreen>> {
+    /// All displays, starting with the one in use.
+    fn screens(&self) -> Vec<Retained<NSScreen>> {
         let mtm = main_thread();
-        let screens = NSScreen::screens(mtm);
+        let mut screens = NSScreen::screens(mtm).to_vec();
         // The first one has the menu bar and the origin of all coordinates.
-        let height = screens.firstObject()?.frame().size.height;
+        let height = screens.first().map_or(0.0, |s| s.frame().size.height);
         let at = self.anchor.unwrap_or(CGPoint::ZERO);
         let holds = |screen: &Retained<NSScreen>| {
             let f = screen.frame();
@@ -596,17 +642,23 @@ impl Overlay {
                 && y > f.origin.y
                 && y <= f.origin.y + f.size.height
         };
+        let used = screens.iter().position(holds).or_else(|| {
+            let main = NSScreen::mainScreen(mtm)?;
+            screens.iter().position(|screen| *screen == main)
+        });
+        if let Some(used) = used {
+            screens[..=used].rotate_right(1);
+        }
         screens
-            .iter()
-            .find(holds)
-            .or_else(|| NSScreen::mainScreen(mtm))
     }
 }
 
 impl Drop for Overlay {
     fn drop(&mut self) {
         self.stop_motion();
-        self.panel.orderOut(None);
+        for sheet in &self.sheets {
+            sheet.panel.orderOut(None);
+        }
     }
 }
 
