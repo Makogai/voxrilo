@@ -1,27 +1,31 @@
 use crate::{
     canvas::{Canvas, Color, Font, Rect, measure},
-    motion,
+    motion::{self, Place},
     shell::create_window,
     wide,
 };
 use std::{
+    rc::Rc,
     sync::atomic::{AtomicU8, Ordering},
     time::Instant,
 };
 use windows::Win32::{
-    Foundation::{COLORREF, HWND, POINT, SIZE},
-    Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromWindow},
+    Foundation::{COLORREF, HWND, LPARAM, POINT, RECT, SIZE},
+    Graphics::Gdi::{
+        EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
+        MonitorFromPoint, MonitorFromWindow,
+    },
     System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
     UI::{
         HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
         WindowsAndMessaging::{
-            DestroyWindow, GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowTextW,
-            ULW_ALPHA, UpdateLayeredWindow, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-            WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+            DestroyWindow, GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetWindowLongPtrW,
+            SetWindowLongPtrW, SetWindowTextW, ULW_ALPHA, UpdateLayeredWindow, WS_EX_LAYERED,
+            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
         },
     },
 };
-use windows::core::{PCWSTR, Result, w};
+use windows::core::{BOOL, PCWSTR, Result, w};
 
 const BARS: usize = 9;
 /// Used only while the microphone is open.
@@ -82,11 +86,16 @@ pub struct Card {
     pub buttons: Vec<CardButton>,
 }
 
-/// The status pill and the result card: one window that never takes the focus.
+/// The status pill, on every monitor, and the result card, on one of them.
+/// Their windows never take the focus.
 pub struct Overlay {
+    /// The card, or the pill on the monitor in use.
     window: HWND,
-    /// Window whose monitor the overlay appears on.
-    anchor: HWND,
+    /// The pill on further monitors.
+    others: Vec<HWND>,
+    screens: Vec<Screen>,
+    /// The monitor in use.
+    anchor: HMONITOR,
     at_top: bool,
     content: Option<Content>,
     levels: [f32; BARS / 2 + 1],
@@ -96,6 +105,13 @@ pub struct Overlay {
     hits: Vec<(Rect, u32)>,
 }
 
+/// The free area of a monitor, and its scale.
+#[derive(Clone, Copy)]
+struct Screen {
+    area: RECT,
+    scale: f32,
+}
+
 enum Content {
     Pill(Phase),
     Card(Card),
@@ -103,13 +119,11 @@ enum Content {
 
 impl Overlay {
     pub fn new() -> Result<Self> {
-        let window = create_window(
-            WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_TRANSPARENT,
-            WS_POPUP,
-        )?;
         Ok(Self {
-            window,
-            anchor: HWND::default(),
+            window: overlay_window()?,
+            others: Vec::new(),
+            screens: Vec::new(),
+            anchor: HMONITOR::default(),
             at_top: false,
             content: None,
             levels: [0.0; BARS / 2 + 1],
@@ -124,9 +138,9 @@ impl Overlay {
         self.at_top = at_top;
     }
 
-    /// Chooses the monitor for what is shown next.
+    /// Chooses the monitor for the cards shown next.
     pub fn anchor_to(&mut self, window: HWND) {
-        self.anchor = window;
+        self.anchor = monitor_in_use(window);
     }
 
     pub fn show(&mut self, phase: Phase) -> Result<()> {
@@ -189,6 +203,7 @@ impl Overlay {
             Content::Card(card) => format!("Voxrilo: {}. {}", card.title, card.body),
         };
         let click_through = matches!(content, Content::Pill(_));
+        self.find_screens(click_through)?;
         self.content = Some(content);
         let title = wide(&title);
         // SAFETY: our own window; `title` is NUL-terminated.
@@ -210,39 +225,71 @@ impl Overlay {
     }
 
     fn draw(&mut self) -> Result<()> {
-        // SAFETY: queries with correctly sized structures.
-        let (area, scale) = unsafe {
-            let monitor = MonitorFromWindow(self.anchor, MONITOR_DEFAULTTOPRIMARY);
-            let mut info = MONITORINFO {
-                cbSize: size_of::<MONITORINFO>() as u32,
-                ..Default::default()
-            };
-            let _ = GetMonitorInfoW(monitor, &mut info);
-            let (mut dpi, mut same) = (96, 96);
-            let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut same);
-            (info.rcWork, dpi as f32 / 96.0)
-        };
         let theme = theme();
-        let canvas = match &self.content {
-            None => return Ok(()),
-            Some(Content::Pill(phase)) => self.draw_pill(*phase, theme, scale)?,
-            Some(Content::Card(card)) => {
-                let (canvas, hits) = draw_card(card, theme, scale)?;
-                self.hits = hits;
-                canvas
-            }
-        };
-        let gap = ((EDGE_GAP - MARGIN) * scale) as i32;
-        let position = POINT {
-            x: (area.left + area.right - canvas.width) / 2,
-            y: if self.at_top {
-                area.top + gap
-            } else {
-                area.bottom - canvas.height - gap
-            },
-        };
-        let (position, opacity) = motion::place(position, self.at_top, scale);
-        present(self.window, &canvas, position, opacity)
+        let mut places = Vec::with_capacity(self.screens.len());
+        let mut pictures = Vec::with_capacity(self.screens.len());
+        // Most monitors share one scale, and then the picture.
+        let mut last: Option<(f32, Rc<Canvas>)> = None;
+        let windows = std::iter::once(&self.window).chain(&self.others);
+        for (&window, &Screen { area, scale }) in windows.zip(&self.screens) {
+            let canvas = match (&self.content, last) {
+                (None, _) => return Ok(()),
+                (_, Some((same, canvas))) if same == scale => canvas,
+                (Some(Content::Pill(phase)), _) => Rc::new(self.draw_pill(*phase, theme, scale)?),
+                (Some(Content::Card(card)), _) => {
+                    let (canvas, hits) = draw_card(card, theme, scale)?;
+                    self.hits = hits;
+                    Rc::new(canvas)
+                }
+            };
+            last = Some((scale, Rc::clone(&canvas)));
+            let gap = ((EDGE_GAP - MARGIN) * scale) as i32;
+            places.push(Place {
+                window,
+                rest: POINT {
+                    x: (area.left + area.right - canvas.width) / 2,
+                    y: if self.at_top {
+                        area.top + gap
+                    } else {
+                        area.bottom - canvas.height - gap
+                    },
+                },
+                travel: motion::travel(self.at_top, scale),
+            });
+            pictures.push(canvas);
+        }
+        let progress = motion::appear();
+        motion::set_places(places.clone());
+        for (place, canvas) in places.iter().zip(&pictures) {
+            let (position, opacity) = place.at(progress);
+            present(place.window, canvas, position, opacity)?;
+        }
+        Ok(())
+    }
+
+    /// Finds the monitors to show something on. The one in use comes first.
+    fn find_screens(&mut self, all: bool) -> Result<()> {
+        if self.anchor.is_invalid() {
+            self.anchor = monitor_in_use(HWND::default());
+        }
+        let mut found = vec![self.anchor];
+        if all {
+            found.extend(monitors().into_iter().filter(|m| *m != self.anchor));
+        }
+        self.screens = found.into_iter().filter_map(screen).collect();
+        if self.screens.is_empty() {
+            // The monitor in use was unplugged.
+            self.anchor = monitor_in_use(HWND::default());
+            self.screens.extend(screen(self.anchor));
+        }
+        while self.others.len() + 1 < self.screens.len() {
+            let window = overlay_window()?;
+            // Assistive technology and other copies only need the first one.
+            // SAFETY: our own window and a constant string.
+            let _ = unsafe { SetWindowTextW(window, w!("Voxrilo indicator")) };
+            self.others.push(window);
+        }
+        Ok(())
     }
 
     fn draw_pill(&self, phase: Phase, theme: &Theme, scale: f32) -> Result<Canvas> {
@@ -305,9 +352,72 @@ impl Overlay {
 
 impl Drop for Overlay {
     fn drop(&mut self) {
-        // SAFETY: created by this thread and destroyed once.
-        let _ = unsafe { DestroyWindow(self.window) };
+        for window in self.others.iter().chain([&self.window]) {
+            // SAFETY: created by this thread and destroyed once.
+            let _ = unsafe { DestroyWindow(*window) };
+        }
     }
+}
+
+fn overlay_window() -> Result<HWND> {
+    create_window(
+        WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_TRANSPARENT,
+        WS_POPUP,
+    )
+}
+
+/// The monitor of a window. The desktop covers all of them, so there the mouse
+/// decides, as it does without a window.
+fn monitor_in_use(window: HWND) -> HMONITOR {
+    // SAFETY: plain queries with valid buffers.
+    unsafe {
+        let mut class = [0; 16];
+        let len = GetClassNameW(window, &mut class) as usize;
+        let class = String::from_utf16_lossy(&class[..len]);
+        if !["", "Progman", "WorkerW"].contains(&class.as_str()) {
+            return MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY);
+        }
+        let mut mouse = POINT::default();
+        let _ = GetCursorPos(&mut mouse);
+        MonitorFromPoint(mouse, MONITOR_DEFAULTTOPRIMARY)
+    }
+}
+
+fn monitors() -> Vec<HMONITOR> {
+    unsafe extern "system" fn add(monitor: HMONITOR, _: HDC, _: *mut RECT, found: LPARAM) -> BOOL {
+        // SAFETY: the vector below, which outlives the call.
+        unsafe { (*(found.0 as *mut Vec<HMONITOR>)).push(monitor) };
+        true.into()
+    }
+    let mut found = Vec::new();
+    // SAFETY: the callback only runs during the call.
+    let _ = unsafe {
+        EnumDisplayMonitors(
+            None,
+            None,
+            Some(add),
+            LPARAM((&raw mut found).addr() as isize),
+        )
+    };
+    found
+}
+
+/// `None` if the monitor is gone.
+fn screen(monitor: HMONITOR) -> Option<Screen> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let (mut dpi, mut same) = (96, 96);
+    // SAFETY: queries with correctly sized structures.
+    unsafe {
+        GetMonitorInfoW(monitor, &mut info).ok().ok()?;
+        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut same);
+    }
+    Some(Screen {
+        area: info.rcWork,
+        scale: dpi as f32 / 96.0,
+    })
 }
 
 pub(crate) fn theme() -> &'static Theme {

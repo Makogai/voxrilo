@@ -228,6 +228,33 @@ def test_words_survive_without_a_text_field():
             print(f"    {field.text()}")
 
 
+def test_the_indicator_is_on_every_screen():
+    halves = {"left": "720/190x900/238+0+0", "right": "720/190x900/238+720+0"}
+    for name, place in halves.items():
+        run("xrandr", "--setmonitor", name, place, "none")
+    try:
+        with Voxrilo() as app, Field("gtk3") as field:
+            def shown():
+                search = ["xdotool", "search", "--onlyvisible", "--class", "^voxrilo$"]
+                found = subprocess.run(search, capture_output=True, text=True).stdout.split()
+                return [run("xdotool", "getwindowgeometry", "--shell", w) for w in found]
+
+            press(SHORTCUT)
+            app.wait_for("listening")
+            time.sleep(1)
+            places = [dict(l.split("=") for l in g.split()) for g in shown()]
+            middles = sorted(int(p["X"]) + int(p["WIDTH"]) // 2 for p in places)
+            assert len(middles) == 2, places
+            assert abs(middles[0] - 360) < 3 and abs(middles[1] - 1080) < 3, places
+            press(SHORTCUT)
+            app.wait_for("inserted")
+            wait("no indicator", lambda: not shown(), 3)
+            assert field.text().count(SPECIAL) == 1
+    finally:
+        for name in halves:
+            run("xrandr", "--delmonitor", name)
+
+
 def test_escape_discards():
     with Voxrilo() as app, Field("gtk3") as field:
         press(SHORTCUT)

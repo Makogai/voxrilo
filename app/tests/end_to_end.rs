@@ -7,14 +7,15 @@
 #![cfg(windows)]
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     process::{Child, Command},
     time::{Duration, Instant},
 };
 use windows::Win32::{
-    Foundation::{HWND, LPARAM, WPARAM},
+    Foundation::{HWND, LPARAM, RECT, WPARAM},
+    Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect},
     System::Threading::{AttachThreadInput, GetCurrentThreadId},
     UI::{
         Input::KeyboardAndMouse::{
@@ -25,11 +26,11 @@ use windows::Win32::{
         WindowsAndMessaging::{
             BringWindowToTop, CreateWindowExW, DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL,
             ES_MULTILINE, ES_PASSWORD, FindWindowExW, GetDlgItem, GetForegroundWindow,
-            GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsWindow, MSG,
-            PM_REMOVE, PeekMessageW, PostMessageW, SendMessageW, SendNotifyMessageW,
-            SetForegroundWindow, SetWindowTextW, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE,
-            WM_APP, WM_COMMAND, WM_GETTEXT, WM_SETTEXT, WS_CHILD, WS_EX_TOPMOST,
-            WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+            GetSystemMetrics, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+            GetWindowThreadProcessId, IsWindow, IsWindowVisible, MSG, PM_REMOVE, PeekMessageW,
+            PostMessageW, SM_CMONITORS, SendMessageW, SendNotifyMessageW, SetForegroundWindow,
+            SetWindowTextW, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_COMMAND,
+            WM_GETTEXT, WM_SETTEXT, WS_CHILD, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
         },
     },
 };
@@ -512,6 +513,59 @@ fn words_appear_while_speaking() {
     for (at, step) in app.steps() {
         println!("{:>7} ms {step}", at / 1000);
     }
+}
+
+/// The visible windows of the program that float above everything.
+fn floating(app: &Voxrilo) -> Vec<RECT> {
+    let (mut last, mut places) = (None, Vec::new());
+    // SAFETY: plain queries with a constant class name and valid buffers.
+    while let Ok(found) = unsafe { FindWindowExW(None, last, w!("VoxriloWindow"), None) } {
+        let (mut process, mut place) = (0, RECT::default());
+        // SAFETY: as above.
+        let visible = unsafe {
+            GetWindowThreadProcessId(found, Some(&mut process));
+            GetWindowRect(found, &mut place).unwrap();
+            IsWindowVisible(found).as_bool()
+        };
+        if visible && process == app.process.id() {
+            places.push(place);
+        }
+        last = Some(found);
+    }
+    places
+}
+
+#[test]
+#[ignore = "takes over the keyboard focus; see the top of this file"]
+fn the_indicator_is_on_every_monitor() {
+    let app = Voxrilo::start(&speech(), "monitors", "fast", "");
+    let field = TextField::new(false);
+    field.focus();
+    press(&SHORTCUT);
+    app.wait_for("listening", 1);
+    pump(Duration::from_millis(500));
+    let places = floating(&app);
+    // SAFETY: plain queries.
+    let count = unsafe { GetSystemMetrics(SM_CMONITORS) } as usize;
+    let monitors: HashSet<isize> = places
+        .iter()
+        // SAFETY: as above.
+        .map(|p| unsafe { MonitorFromRect(p, MONITOR_DEFAULTTONULL) }.0 as isize)
+        .collect();
+    assert_eq!((places.len(), monitors.len()), (count, count), "{places:?}");
+    assert!(!monitors.contains(&0), "{places:?}");
+    println!("{count} monitors: {places:?}");
+    press(&SHORTCUT);
+    app.wait_for("inserted", 1);
+    pump(Duration::from_millis(500));
+    assert_eq!(floating(&app), []);
+
+    // The card with buttons is on one monitor only.
+    field.focus_button();
+    app.dictate(2.0);
+    app.wait_for("not-inserted", 1);
+    pump(Duration::from_millis(500));
+    assert_eq!(floating(&app).len(), 1);
 }
 
 /// What the card says, as screen readers get it.

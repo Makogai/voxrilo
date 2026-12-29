@@ -33,6 +33,7 @@ pub struct Font {
     pub bold: bool,
 }
 
+#[derive(Clone)]
 pub struct Canvas {
     pixels: Vec<u32>,
     /// Rows that may be drawn on.

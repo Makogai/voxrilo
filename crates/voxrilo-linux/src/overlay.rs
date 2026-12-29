@@ -3,7 +3,7 @@
 use crate::{
     canvas::{Canvas, Color, Font, Rect, measure},
     desktop,
-    display::display,
+    display::{Area, display},
     error::Result,
     popup::Popup,
     shell::{self, UiEvent, push_event},
@@ -111,11 +111,21 @@ impl Motion {
     }
 }
 
-/// The status pill and the result card: one window that never takes the focus.
+/// The status pill, on every screen, and the result card, on one of them.
+/// Their windows never take the focus.
 pub struct Overlay(());
 
-struct State {
+/// The pill on a further screen.
+struct Other {
     popup: Popup,
+    area: Area,
+    rest: (i32, i32),
+}
+
+struct State {
+    /// The card, or the pill on the screen in use.
+    popup: Popup,
+    others: Vec<Other>,
     /// Window whose monitor the overlay appears on.
     anchor: Option<Window>,
     at_top: bool,
@@ -153,6 +163,7 @@ impl Overlay {
         let now = Instant::now();
         STATE.set(Some(State {
             popup: Popup::new(kind, EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE)?,
+            others: Vec::new(),
             anchor: None,
             at_top: false,
             content: None,
@@ -217,7 +228,7 @@ impl Overlay {
             };
             let _ = state.popup.set_click_through(true);
             if !desktop::wants_motion() {
-                state.popup.hide();
+                state.hide_windows();
             }
         });
     }
@@ -269,6 +280,58 @@ impl Drop for Overlay {
 }
 
 impl State {
+    fn hide_windows(&mut self) {
+        self.popup.hide();
+        self.others.clear();
+    }
+
+    fn area(&self) -> Result<Area> {
+        let display = display()?;
+        let anchor = self.anchor.and_then(|w| display.window_area(w));
+        Ok(display.free_area(anchor.map(|a| (a.x + a.w / 2, a.y + a.h / 2))))
+    }
+
+    /// Gets a window ready for each further screen.
+    fn find_others(&mut self) -> Result<()> {
+        let display = display()?;
+        let mut areas = vec![self.area()?];
+        for middle in display.screens() {
+            let area = display.free_area(Some(middle));
+            if !areas.contains(&area) {
+                areas.push(area);
+            }
+        }
+        areas.remove(0);
+        self.others.truncate(areas.len());
+        for (i, area) in areas.into_iter().enumerate() {
+            if let Some(other) = self.others.get_mut(i) {
+                other.area = area;
+                continue;
+            }
+            let kind = display.atoms._NET_WM_WINDOW_TYPE_NOTIFICATION;
+            let popup = Popup::new(kind, EventMask::NO_EVENT)?;
+            popup.set_click_through(true)?;
+            self.others.push(Other {
+                popup,
+                area,
+                rest: (0, 0),
+            });
+        }
+        Ok(())
+    }
+
+    fn rest(&self, area: Area, canvas: &Canvas, scale: f32) -> (i32, i32) {
+        let gap = ((EDGE_GAP - MARGIN) * scale) as i32;
+        (
+            area.x + (area.w - canvas.width) / 2,
+            if self.at_top {
+                area.y + gap
+            } else {
+                area.y + area.h - canvas.height - gap
+            },
+        )
+    }
+
     fn present(&mut self, content: Content) -> Result<()> {
         let title = match &content {
             Content::Pill(Phase::Starting) => "Voxrilo: starting".to_owned(),
@@ -281,6 +344,11 @@ impl State {
         display.set_text(self.popup.window, display.atoms._NET_WM_NAME, &title)?;
         self.popup
             .set_click_through(matches!(content, Content::Pill(_)))?;
+        if matches!(content, Content::Pill(_)) {
+            self.find_others()?;
+        } else {
+            self.others.clear();
+        }
         self.content = Some(content);
         let now = Instant::now();
         if !self.motion.showing {
@@ -299,10 +367,8 @@ impl State {
     }
 
     fn draw(&mut self) -> Result<()> {
-        let display = display()?;
-        let anchor = self.anchor.and_then(|w| display.window_area(w));
-        let area = display.free_area(anchor.map(|a| (a.x + a.w / 2, a.y + a.h / 2)));
-        let scale = display.scale();
+        let area = self.area()?;
+        let scale = display()?.scale();
         let theme = theme();
         let canvas = match &self.content {
             None => return Ok(()),
@@ -313,24 +379,33 @@ impl State {
                 canvas
             }
         };
-        let gap = ((EDGE_GAP - MARGIN) * scale) as i32;
-        self.rest = (
-            area.x + (area.w - canvas.width) / 2,
-            if self.at_top {
-                area.y + gap
-            } else {
-                area.y + area.h - canvas.height - gap
-            },
-        );
+        self.rest = self.rest(area, &canvas, scale);
         self.travel = if self.at_top { -TRAVEL } else { TRAVEL } * scale;
-        let (at, opacity) = self.place(Instant::now());
+        let now = Instant::now();
+        for i in 0..self.others.len() {
+            let rest = self.rest(self.others[i].area, &canvas, scale);
+            let (at, opacity) = self.place(rest, now);
+            let other = &mut self.others[i];
+            other.rest = rest;
+            other.popup.show(canvas.clone(), at, opacity)?;
+        }
+        let (at, opacity) = self.place(self.rest, now);
         self.popup.show(canvas, at, opacity)
     }
 
-    fn place(&self, now: Instant) -> ((i32, i32), f32) {
+    fn place(&self, rest: (i32, i32), now: Instant) -> ((i32, i32), f32) {
         let progress = self.motion.progress(now);
-        let y = self.rest.1 + (self.travel * (1.0 - progress)).round() as i32;
-        ((self.rest.0, y), progress)
+        let y = rest.1 + (self.travel * (1.0 - progress)).round() as i32;
+        ((rest.0, y), progress)
+    }
+
+    fn move_windows(&mut self, now: Instant) -> Result<()> {
+        for i in 0..self.others.len() {
+            let (at, opacity) = self.place(self.others[i].rest, now);
+            self.others[i].popup.move_to(at, opacity)?;
+        }
+        let (at, opacity) = self.place(self.rest, now);
+        self.popup.move_to(at, opacity)
     }
 
     /// Returns whether it goes on.
@@ -340,7 +415,7 @@ impl State {
         }
         let moving = !self.motion.is_over(now);
         if !moving && !self.motion.showing {
-            self.popup.hide();
+            self.hide_windows();
             return Ok(false);
         }
         let passed = (now - self.last_frame).as_secs_f32().min(0.1);
@@ -359,8 +434,7 @@ impl State {
         if easing {
             self.draw()?;
         } else if moving {
-            let (at, opacity) = self.place(now);
-            self.popup.move_to(at, opacity)?;
+            self.move_windows(now)?;
         }
         Ok(moving || easing)
     }
@@ -429,8 +503,7 @@ pub(crate) fn animate(now: Instant) -> Option<Instant> {
         let was_moving = !state.motion.is_over(state.last_frame);
         let goes_on = state.step(now).unwrap_or(false);
         if was_moving && !goes_on && state.popup.is_visible() {
-            let (at, opacity) = state.place(now);
-            let _ = state.popup.move_to(at, opacity);
+            let _ = state.move_windows(now);
         }
         goes_on.then(|| now + FRAME)
     })
@@ -446,10 +519,20 @@ pub(crate) fn on_event(event: &Event) -> bool {
         }
         Event::Expose(e) if e.window == state.popup.window => {
             if e.count == 0 {
-                let (_, opacity) = state.place(Instant::now());
+                let (_, opacity) = state.place(state.rest, Instant::now());
                 let _ = state.popup.draw(opacity);
             }
             true
+        }
+        Event::Expose(e) => {
+            let other = state.others.iter().find(|o| o.popup.window == e.window);
+            if let Some(other) = other
+                && e.count == 0
+            {
+                let (_, opacity) = state.place(other.rest, Instant::now());
+                let _ = other.popup.draw(opacity);
+            }
+            other.is_some()
         }
         _ => false,
     })

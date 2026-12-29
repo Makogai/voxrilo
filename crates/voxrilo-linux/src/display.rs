@@ -229,6 +229,23 @@ impl Display {
         })
     }
 
+    /// The middle of each screen.
+    pub fn screens(&self) -> Vec<(i32, i32)> {
+        let reply = self.conn.randr_get_monitors(self.root, true).ok();
+        let monitors = reply.and_then(|c| c.reply().ok()).map(|r| r.monitors);
+        let middle = |m: x11rb::protocol::randr::MonitorInfo| {
+            (
+                i32::from(m.x) + i32::from(m.width) / 2,
+                i32::from(m.y) + i32::from(m.height) / 2,
+            )
+        };
+        monitors
+            .unwrap_or_default()
+            .into_iter()
+            .map(middle)
+            .collect()
+    }
+
     /// The part of a screen that panels leave free: of the screen at a place,
     /// or of the main one.
     pub fn free_area(&self, at: Option<(i32, i32)>) -> Area {

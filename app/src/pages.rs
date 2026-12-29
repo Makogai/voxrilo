@@ -437,12 +437,7 @@ pub fn settings_page(current: usize, facts: &Facts) -> Vec<Widget> {
         4 => text(&mut p, facts),
         5 => {
             p.choice(facts, THEME, "Theme", "");
-            p.choice(
-                facts,
-                POSITION,
-                "Indicator",
-                "It opens on the screen you are working on.",
-            );
+            p.choice(facts, POSITION, "Indicator", "It shows on every screen.");
         }
         6 => {
             let note = "Password fields are always refused.";
