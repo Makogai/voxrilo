@@ -5,7 +5,7 @@
 | Typing into the wrong place | Window and field are checked again right before typing |
 | Dictating into a password field | The accessibility service says which fields are for passwords, at the start and again right before typing; the session ends and the audio is discarded |
 | Dictated text running commands | Enter, Tab and other control characters are never typed |
-| Seeing unrelated keystrokes | The system reports only our shortcut (`RegisterHotKey` on Windows, `XGrabKey` or the shortcuts portal on Linux). Key state is read only while it is held, and just before typing |
+| Seeing unrelated keystrokes | The system reports only our shortcut (`RegisterHotKey` on Windows, `XGrabKey` or the shortcuts portal on Linux, `RegisterEventHotKey` on macOS). Key state is read only while it is held, and just before typing |
 | Hidden recording | One thread owns the stream and ends with the session. The tray icon and overlay show it. Sleep cancels it |
 | Tampered model | HTTPS, fixed revision, exact size and SHA-256. A file gets its final name only after all checks pass |
 | Oversized download | Reading stops one byte past the expected size |
@@ -23,5 +23,7 @@ On Windows, the installer and the Install button copy the program to `%LOCALAPPD
 and an entry under `HKCU\...\Uninstall\Voxrilo`. It needs no administrator rights.
 Uninstalling removes these and asks before deleting settings and models. The program is not
 signed yet, so Windows may warn about an unknown publisher.
+
+On macOS you move the app to the Applications folder yourself.
 
 On Linux it copies the program to `~/.local`. `voxrilo --uninstall` removes only those files.

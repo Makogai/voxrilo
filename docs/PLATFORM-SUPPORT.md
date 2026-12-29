@@ -6,12 +6,14 @@
 | Windows 10, x64 | Not tested |
 | Linux on X11, x86-64 | Works. Tested automatically on a small Xfce desktop, not yet with GNOME or KDE. |
 | Linux on Wayland, x86-64 | Written, but tested only against a stand-in for the desktop's permission service. Expect rough edges. |
-| macOS on Apple silicon | Coming soon. Written, in testing. |
+| macOS 13 or newer, Apple silicon | New. Tested automatically on virtual Macs with macOS 15 and 26, not yet on a real one. |
+| macOS on Intel | Not supported |
 
 | Hardware | State |
 |---|---|
 | Processor, x64 | Needs AVX2, which nearly every PC since 2015 has |
 | Dedicated graphics card, over Vulkan | Works on an NVIDIA RTX 4080 with Windows. AMD, Intel and Linux not tested. |
+| Apple graphics chip, over Metal | Works on virtual Macs. Speed on a real one is not measured. |
 | Integrated graphics, or no card | Uses the processor |
 
 ## On every system
@@ -42,3 +44,17 @@
   Starting Voxrilo again opens the settings.
 - Screen readers cannot read the settings window yet.
 - Not tested: a real microphone, audible sounds, sleep, dead keys, Flatpak and Snap apps.
+
+## macOS
+
+- macOS asks for two permissions: the microphone, and Accessibility for typing into other
+  apps. Without the second one, the text is offered on a card.
+- Voxrilo is not signed by a registered developer yet. macOS therefore has to be told once
+  to open it, and may ask for the typing permission again after an update.
+- Typed so far: macOS text fields and TextEdit, by the end-to-end tests.
+- The very first dictation takes long, 18 to 34 s on the virtual Macs, while macOS prepares
+  the graphics code. Choosing a model in setup does this ahead of time.
+- After a dictation it used 46 MB of memory on macOS 15 and 99 MB on macOS 26. The target
+  is 50 MB.
+- Not tested: a real microphone and its permission, more than one screen, sleep, start at
+  login.

@@ -7,10 +7,10 @@ One native process, no service and no elevated rights.
 | `voxrilo-core` | Session state machine, text cleanup, settings | nothing platform-specific |
 | `voxrilo-audio` | Microphone to 16 kHz mono, level, speech detection | cpal, rtrb |
 | `voxrilo-asr` | whisper.cpp wrapper, model manifest and downloads | whisper.cpp, ureq, sha2 |
-| `voxrilo-win`, `voxrilo-linux` | Shortcut, focused field, typing, tray, windows, sounds | the system |
+| `voxrilo-win`, `voxrilo-linux`, `voxrilo-mac` | Shortcut, focused field, typing, tray, windows, sounds | the system |
 | `voxrilo` (`app/`) | Connects them; decides whether typing is safe | all of the above |
 
-The system crates offer the same interface; one for macOS is in testing. `app/src/main.rs` picks the right one and
+The system crates offer the same interface. `app/src/main.rs` picks the right one and
 calls it `platform`, so the rest of the app has almost no system-specific code. The words that
 differ between systems are in each crate's `words.rs`.
 

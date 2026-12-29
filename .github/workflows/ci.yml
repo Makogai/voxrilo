@@ -19,13 +19,10 @@ jobs:
         run: cargo test -p voxrilo-asr --no-default-features --locked --lib -- --ignored real_model
       - run: cargo build --release --no-default-features --locked
   portable:
-    # The crates without a user interface. linux.yml checks the whole app on Linux.
-    strategy:
-      matrix:
-        os: [macos-15, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
+    # The crates without a user interface, on a newer Ubuntu. linux.yml and
+    # macos.yml check the whole app on their systems.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - run: cargo test -p voxrilo-core -p voxrilo-audio --locked
