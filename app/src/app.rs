@@ -244,6 +244,30 @@ pub fn run(options: Options) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// What the downloaded installer runs. Replaces an older copy.
+pub fn install_and_start() -> Result<(), Box<dyn Error>> {
+    const BUSY: &str = "Voxrilo is still running. Quit it first.";
+    if !quit_running_copy() {
+        return Err(BUSY.into());
+    }
+    // Its window closes a moment before the program ends.
+    let until = Instant::now() + Duration::from_secs(5);
+    while SingleInstance::acquire()?.is_none() {
+        if Instant::now() > until {
+            return Err(BUSY.into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let program = if is_installed_copy() {
+        std::env::current_exe()?
+    } else {
+        install(env!("CARGO_PKG_VERSION"))?
+    };
+    // Someone who updates would otherwise see nothing happen.
+    std::process::Command::new(program).arg("--show").spawn()?;
+    Ok(())
+}
+
 pub fn uninstall() -> Result<(), Box<dyn Error>> {
     let Some(delete_data) = ask_before_uninstall() else {
         return Ok(());
@@ -361,6 +385,8 @@ impl App {
             app.notice("Another app uses your shortcut", &body);
         } else if !app.wanted_model.is_installed(&app.models) {
             app.offer_download();
+        } else if options.show {
+            app.open(View::Settings(0));
         }
         Ok(app)
     }

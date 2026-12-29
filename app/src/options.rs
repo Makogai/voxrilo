@@ -1,6 +1,6 @@
 use std::{ffi::OsString, path::PathBuf};
 
-pub const USAGE: &str = "Usage: voxrilo [--toggle] [--data-dir FOLDER] [--fixture FILE.wav] [--trace FILE] [--uninstall]";
+pub const USAGE: &str = "Usage: voxrilo [--toggle] [--data-dir FOLDER] [--fixture FILE.wav] [--trace FILE] [--show] [--install] [--uninstall]";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Options {
@@ -10,6 +10,10 @@ pub struct Options {
     pub fixture: Option<PathBuf>,
     /// Writes step timings, never any text or audio.
     pub trace: Option<PathBuf>,
+    /// Opens the settings at the start.
+    pub show: bool,
+    /// Installs this copy for the current account and starts it from there.
+    pub install: bool,
     /// Removes the installed copy instead of starting.
     pub uninstall: bool,
     /// Asks the running copy to start or stop dictating.
@@ -22,6 +26,14 @@ impl Options {
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             let slot = match arg.to_str() {
+                Some("--show") => {
+                    options.show = true;
+                    continue;
+                }
+                Some("--install") => {
+                    options.install = true;
+                    continue;
+                }
                 Some("--uninstall") => {
                     options.uninstall = true;
                     continue;
@@ -60,6 +72,8 @@ mod tests {
         assert!(!options.uninstall);
         assert!(parse(&["--uninstall"]).unwrap().uninstall);
         assert!(parse(&["--toggle"]).unwrap().toggle);
+        assert!(parse(&["--show"]).unwrap().show);
+        assert!(parse(&["--install"]).unwrap().install);
     }
 
     #[test]
