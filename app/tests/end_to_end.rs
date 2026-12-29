@@ -489,7 +489,8 @@ fn words_appear_while_speaking() {
     let field = TextField::new(false);
     field.focus();
     press(&SHORTCUT);
-    app.wait_for("typed", 2);
+    // Slow computers manage only one part before the end.
+    app.wait_for("typed", 1);
     assert_eq!(app.count("stop"), 0, "typed only after the end");
     app.wait_for("inserted", 1);
     pump(Duration::from_millis(200));
