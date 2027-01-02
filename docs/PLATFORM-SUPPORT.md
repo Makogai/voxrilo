@@ -6,14 +6,14 @@
 | Windows 10, x64 | Not tested |
 | Linux on X11, x86-64 | Works. Tested automatically on a small Xfce desktop, not yet with GNOME or KDE. |
 | Linux on Wayland, x86-64 | Written, but tested only against a stand-in for the desktop's permission service. Expect rough edges. |
-| macOS 13 or newer, Apple silicon | New. Tested automatically on virtual Macs with macOS 15 and 26, not yet on a real one. |
+| macOS 13 or newer, Apple silicon | New. Tested automatically on virtual Macs with macOS 15 and 26. On a real one with macOS 27, only the start and recognition are tested. |
 | macOS on Intel | Not supported |
 
 | Hardware | State |
 |---|---|
 | Processor, x64 | Needs AVX2, which nearly every PC since 2015 has |
 | Dedicated graphics card, over Vulkan | Works on an NVIDIA RTX 4080 with Windows. AMD, Intel and Linux not tested. |
-| Apple graphics chip, over Metal | Works on virtual Macs. Speed on a real one is not measured. |
+| Apple graphics chip, over Metal | Works. The Fast model took about 0.15 s for 11 s of speech on an Apple M2 Pro. |
 | Integrated graphics, or no card | Uses the processor |
 
 ## On every system

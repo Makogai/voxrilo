@@ -17,7 +17,7 @@
 <p align="center">
   <a href="https://github.com/Makogai/voxrilo/releases/latest/download/Voxrilo-Setup.exe"><img src="docs/assets/get-windows.svg" alt="Download for Windows" height="64"></a>&nbsp;
   <a href="https://github.com/Makogai/voxrilo/releases/latest/download/Voxrilo-linux-x86_64.AppImage"><img src="docs/assets/get-linux.svg" alt="Download for Linux" height="64"></a>&nbsp;
-  <img src="docs/assets/get-macos.svg" alt="Coming soon for macOS" height="64">
+  <a href="https://github.com/Makogai/voxrilo/releases/latest/download/Voxrilo-macos-arm64.zip"><img src="docs/assets/get-macos.svg" alt="Download for macOS" height="64"></a>
 </p>
 
 <p align="center">
@@ -57,7 +57,7 @@
 | **Linux**, 64-bit | [AppImage](https://github.com/Makogai/voxrilo/releases/latest/download/Voxrilo-linux-x86_64.AppImage) | 14 MB |
 | | [Debian, Ubuntu (.deb)](https://github.com/Makogai/voxrilo/releases/latest/download/Voxrilo-linux-x86_64.deb) | 8 MB |
 | | [Archive (.tar.gz)](https://github.com/Makogai/voxrilo/releases/latest/download/Voxrilo-linux-x86_64.tar.gz) | 16 MB |
-| **macOS**, Apple silicon | Coming soon | |
+| **macOS 13** or newer, Apple silicon | [App (.zip)](https://github.com/Makogai/voxrilo/releases/latest/download/Voxrilo-macos-arm64.zip) | 2.6 MB |
 
 The first start checks your microphone, downloads a speech model (60 to 875 MB, your
 choice) and lets you try it.
@@ -67,6 +67,15 @@ choice) and lets you try it.
 
 Voxrilo is not signed yet. Choose **More info**, then **Run anyway**. `SHA256SUMS` on the
 [release page](https://github.com/Makogai/voxrilo/releases/latest) lets you check the file.
+</details>
+
+<details>
+<summary><b>Starting it on macOS</b></summary>
+
+Open the zip and move Voxrilo to Applications. It is not signed by a registered developer
+yet, so macOS stops the first start. Then open **System Settings**, **Privacy & Security**,
+and choose **Open Anyway**. Voxrilo asks for the microphone, and for Accessibility so that it
+can type into other apps.
 </details>
 
 <details>
