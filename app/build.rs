@@ -14,6 +14,9 @@ fn main() {
     if var("CARGO_CFG_TARGET_OS") == "macos" {
         // The bindings name many system libraries that Voxrilo does not use.
         println!("cargo:rustc-link-arg-bins=-Wl,-dead_strip_dylibs");
+        // Its class is only looked up by name while running, so the linker would
+        // drop it too. macOS 27 no longer loads it on its own.
+        println!("cargo:rustc-link-arg-bins=-Wl,-needed_framework,ServiceManagement");
     }
     if var("CARGO_CFG_TARGET_OS") != "windows" || var("CARGO_CFG_TARGET_ENV") != "msvc" {
         return;
